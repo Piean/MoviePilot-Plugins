@@ -115,7 +115,7 @@ function save() {
 
 <template>
   <div class="pa-5">
-    <div class="text-h6 mb-2">AI 双源识别</div>
+    <div class="text-h6 mb-2">AI智能识别</div>
     <VAlert type="info" variant="tonal" class="mb-4">
       模型会一次返回豆瓣 mediainfo、TMDB mediainfo 和 same_media 判断。只有模型判定为同一影视后，才会按当前 MP 原生识别源的精确 ID 调用 MP 识别一次；MP 识别失败时交回 MP 自己的规则处理。模型按下方顺序启用，数组顺序即优先级。
     </VAlert>

@@ -1,10 +1,10 @@
-# AgentRecognize（agent-recognize）
+# AI智能识别（AgentRecognize）
 
-> **状态：v1.0.0 已实现，待你在真实 MoviePilot 环境验收。**
+> **状态：v1.0.1 已实现，待你在真实 MoviePilot 环境验收。**
 >
 > 本仓库是独立插件项目；三个上游源码快照位于同级的 `~/Documents/Projects/`。
 
-`AgentRecognize` 是面向 **MoviePilot V3** 的影视识别增强插件，声明最低宿主版本 `>=3.0.0`。
+`AI智能识别`（项目代号 AgentRecognize）是面向 **MoviePilot V3** 的影视识别增强插件，作者 Piean，声明最低宿主版本 `>=3.0.0`。
 
 - GitHub 插件源：<https://github.com/Piean/MoviePilot-Plugins/>
 - 在 MP 中把 `PLUGIN_MARKET` 加入 `https://github.com/Piean/MoviePilot-Plugins/` 后，可在插件市场在线搜索并安装；也可把仓库目录配置为 `PLUGIN_LOCAL_REPO_PATHS` 离线安装。

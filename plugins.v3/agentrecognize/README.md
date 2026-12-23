@@ -1,4 +1,4 @@
-# AI 双源识别（AgentRecognize）
+# AI智能识别（AgentRecognize）
 
 MoviePilot V3 插件，声明最低宿主版本 `>=3.0.0`。
 
