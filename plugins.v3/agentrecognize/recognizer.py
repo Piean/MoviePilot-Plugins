@@ -115,12 +115,16 @@ class RecognitionEngine:
                 "same_media": None,
                 "douban_id": "",
                 "tmdb_id": "",
+                "douban": {},
+                "tmdb": {},
                 "comparison": "",
             }
         return {
             "same_media": recognition.same_media,
             "douban_id": recognition.douban.media_id if recognition.douban else "",
             "tmdb_id": recognition.tmdb.media_id if recognition.tmdb else "",
+            "douban": recognition.douban.summary() if recognition.douban else {},
+            "tmdb": recognition.tmdb.summary() if recognition.tmdb else {},
             "comparison": _short_text(recognition.comparison, 300),
         }
 
@@ -161,6 +165,8 @@ class RecognitionEngine:
             "same_media": summary["same_media"],
             "douban_id": summary["douban_id"],
             "tmdb_id": summary["tmdb_id"],
+            "douban": summary["douban"],
+            "tmdb": summary["tmdb"],
             "comparison": summary["comparison"],
             "evidence": "model",
             "mp_success": mp_success,

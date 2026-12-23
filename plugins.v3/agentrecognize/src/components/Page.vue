@@ -13,23 +13,27 @@ const items = ref([])
 const stats = ref({ attempts: 0, success: 0, model_failed: 0, mp_failed: 0 })
 const total = ref(0)
 
-function statusLabel(status) {
-  if (status === 'success') return '成功'
-  if (status === 'mp_failed') return 'MP 识别失败'
-  return '模型失败'
-}
-
-function statusColor(status) {
-  if (status === 'success') return 'success'
-  if (status === 'mp_failed') return 'warning'
-  return 'error'
-}
-
 function formatTime(value) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return String(value)
   return date.toLocaleString()
+}
+
+function candidateLabel(info) {
+  if (!info || typeof info !== 'object') return '—'
+  const title = String(info.title || '').trim()
+  if (!title) return '—'
+  const year = String(info.year || '').trim()
+  const season = info.season
+  let text = title
+  if (year) text += `（${year}）`
+  if (season !== null && season !== undefined && season !== '') text += ` 第${season}季`
+  return text
+}
+
+function failedCount() {
+  return Math.max(0, Number(stats.value.attempts || 0) - Number(stats.value.success || 0))
 }
 
 async function load() {
@@ -61,7 +65,7 @@ onMounted(load)
       <div>
         <div class="text-h6">最近识别记录</div>
         <div class="text-caption text-medium-emphasis">
-          仅保留最近 {{ total || 50 }} 条尝试摘要；不记录密钥或完整提示词，也不缓存识别结果。
+          仅保留最近 {{ total || 50 }} 条识别摘要；不记录密钥或完整提示词。
         </div>
       </div>
       <VSpacer />
@@ -73,28 +77,22 @@ onMounted(load)
     <VAlert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</VAlert>
 
     <VRow class="mb-2">
-      <VCol cols="6" sm="3">
+      <VCol cols="12" sm="4">
         <VCard variant="tonal" class="pa-3">
-          <div class="text-caption text-medium-emphasis">模型调用记录</div>
+          <div class="text-caption text-medium-emphasis">识别记录</div>
           <div class="text-h5">{{ stats.attempts }}</div>
         </VCard>
       </VCol>
-      <VCol cols="6" sm="3">
+      <VCol cols="6" sm="4">
         <VCard variant="tonal" color="success" class="pa-3">
           <div class="text-caption">成功</div>
           <div class="text-h5">{{ stats.success }}</div>
         </VCard>
       </VCol>
-      <VCol cols="6" sm="3">
+      <VCol cols="6" sm="4">
         <VCard variant="tonal" color="error" class="pa-3">
-          <div class="text-caption">模型失败</div>
-          <div class="text-h5">{{ stats.model_failed }}</div>
-        </VCard>
-      </VCol>
-      <VCol cols="6" sm="3">
-        <VCard variant="tonal" color="warning" class="pa-3">
-          <div class="text-caption">MP 识别失败</div>
-          <div class="text-h5">{{ stats.mp_failed }}</div>
+          <div class="text-caption">失败</div>
+          <div class="text-h5">{{ failedCount() }}</div>
         </VCard>
       </VCol>
     </VRow>
@@ -106,8 +104,6 @@ onMounted(load)
             <tr>
               <th>时间</th>
               <th>媒体</th>
-              <th>模型 / 尝试</th>
-              <th>same_media</th>
               <th>豆瓣 / TMDB</th>
               <th>结果</th>
               <th>耗时</th>
@@ -115,7 +111,7 @@ onMounted(load)
           </thead>
           <tbody>
             <tr v-if="!items.length">
-              <td colspan="7" class="text-center text-medium-emphasis py-6">
+              <td colspan="5" class="text-center text-medium-emphasis py-6">
                 {{ loading ? '读取中…' : '暂无识别记录' }}
               </td>
             </tr>
@@ -126,27 +122,17 @@ onMounted(load)
                 <div class="text-caption text-medium-emphasis">{{ item.source || '' }}</div>
               </td>
               <td>
-                <div>{{ item.model_name || item.model_id || '模型' }}</div>
-                <div class="text-caption text-medium-emphasis">
-                  第 {{ item.model_index }} 个 / 尝试 {{ item.attempt }} / {{ item.max_attempts }}
+                <div class="text-no-wrap">
+                  <span class="text-medium-emphasis">豆瓣：</span>{{ candidateLabel(item.douban) }}
+                </div>
+                <div class="text-no-wrap">
+                  <span class="text-medium-emphasis">TMDB：</span>{{ candidateLabel(item.tmdb) }}
                 </div>
               </td>
               <td>
-                <VChip v-if="item.same_media === true" size="small" color="success">true</VChip>
-                <VChip v-else-if="item.same_media === false" size="small" color="error">false</VChip>
-                <span v-else class="text-medium-emphasis">—</span>
-              </td>
-              <td>
-                <div class="text-no-wrap">豆瓣：{{ item.douban_id || '—' }}</div>
-                <div class="text-no-wrap">TMDB：{{ item.tmdb_id || '—' }}</div>
-              </td>
-              <td>
-                <VChip size="small" :color="statusColor(item.status)">
-                  {{ statusLabel(item.status) }}
+                <VChip size="small" :color="item.status === 'success' ? 'success' : 'error'">
+                  {{ item.status === 'success' ? '成功' : '失败' }}
                 </VChip>
-                <div v-if="item.reason && item.reason !== 'ok'" class="text-caption text-medium-emphasis mt-1">
-                  {{ item.reason }}<span v-if="item.message">：{{ item.message }}</span>
-                </div>
               </td>
               <td class="text-no-wrap">{{ item.duration_ms }} ms</td>
             </tr>

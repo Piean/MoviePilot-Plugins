@@ -367,7 +367,11 @@ def test_mp_fallback_model_success_calls_exact_id_once_and_applies_language():
     client = _FakeClient([_payload("模型中文标题", "模型中文简介")])
     engine_module = importlib.import_module("agent_plugin_under_test.recognizer")
     plugin._engine = engine_module.RecognitionEngine(
-        plugin._config, client, logger=None, sleep=lambda _: asyncio.sleep(0)
+        plugin._config,
+        client,
+        logger=None,
+        record_sink=plugin._history.append,
+        sleep=lambda _: asyncio.sleep(0),
     )
     meta = _meta()
     result = asyncio.run(
@@ -380,6 +384,10 @@ def test_mp_fallback_model_success_calls_exact_id_once_and_applies_language():
     assert result.media_id == "1292052"
     assert result.title == "模型中文标题"
     assert result.overview == "模型中文简介"
+    latest = plugin._history.snapshot()["items"][0]
+    assert latest["douban"]["title"] == "模型中文标题"
+    assert latest["douban"]["year"] == "1994"
+    assert latest["tmdb"]["title"] == "模型中文标题"
     # 结果对象是 MP 结果的副本，不污染 MP 返回对象
     assert result is not exact_obj
     assert exact_obj.title == "MP 原标题" and exact_obj.overview == "MP 原简介"
@@ -517,6 +525,52 @@ def test_tv_candidate_fields_are_passed_to_mp_and_written_after_success():
     assert meta.type is _StubMediaType.TV
     assert meta.begin_season == 1 and meta.begin_episode == 5
     assert meta.end_episode == 6 and meta.total_episode == 2
+
+
+def test_model_test_api_validates_and_reports_success():
+    module, plugin = _make_plugin({"enabled": False})
+
+    invalid = asyncio.run(plugin.api_test_model({"base_url": "bad", "model": ""}))
+    assert invalid["success"] is False
+
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def complete_json(self, profile, messages):
+            captured["profile"] = profile
+            captured["messages"] = messages
+            return SimpleNamespace(
+                content='{"status":"ok"}',
+                usage={"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+            )
+
+    original = module.OpenAICompatibleClient
+    module.OpenAICompatibleClient = FakeClient
+    try:
+        result = asyncio.run(
+            plugin.api_test_model(
+                {
+                    "name": "测试",
+                    "base_url": "https://provider.test/v1/",
+                    "api_key": "secret",
+                    "model": "demo-model",
+                }
+            )
+        )
+    finally:
+        module.OpenAICompatibleClient = original
+    assert result["success"] is True
+    assert result["data"]["usage"]["total_tokens"] == 8
+    assert "测试成功" in result["message"]
+    assert captured["profile"].model == "demo-model"
+    assert captured["profile"].base_url == "https://provider.test/v1"
+    assert "status" in captured["messages"][0]["content"]
+    routes = {item["path"]: item for item in plugin.get_api()}
+    assert routes["/test_model"]["methods"] == ["POST"]
+    assert routes["/test_model"]["auth"] == "bear"
 
 
 def test_plugin_300_import_fallback_to_app_plugins():

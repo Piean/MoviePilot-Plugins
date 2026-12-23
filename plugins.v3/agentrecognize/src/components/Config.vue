@@ -53,6 +53,7 @@ const config = reactive({
   models: initialModels(),
 })
 const errors = reactive({ retry_count: '', models: {} })
+const testStates = reactive({})
 
 function modelErrors(uid) {
   return errors.models[uid] || {}
@@ -65,6 +66,42 @@ function clearModelError(uid, field) {
   if (!Object.keys(fieldErrors).length) delete errors.models[uid]
 }
 
+function testStateOf(uid) {
+  return testStates[uid] || { loading: false, success: null, message: '' }
+}
+
+function onFieldChange(uid, field) {
+  clearModelError(uid, field)
+  delete testStates[uid]
+}
+
+function pickTestResult(response) {
+  let current = response
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
+    const nested = current.data
+    if (nested && typeof nested === 'object' && typeof nested.success === 'boolean') {
+      current = nested
+      continue
+    }
+    if (typeof current.success === 'boolean') return current
+    if (nested && typeof nested === 'object') {
+      current = nested
+      continue
+    }
+    break
+  }
+  return null
+}
+
+function testErrorMessage(error) {
+  const data = error?.response?.data || error?.data || error
+  if (data && typeof data === 'object') {
+    const message = data?.data?.message || data.message || data.detail
+    if (message) return String(message)
+  }
+  return error?.message ? String(error.message) : '测试请求失败'
+}
+
 function clearEnabledErrors() {
   for (const uid of Object.keys(errors.models)) {
     delete errors.models[uid].enabled
@@ -75,6 +112,7 @@ function clearEnabledErrors() {
 function onEnabledChange(uid, value) {
   const target = config.models.find(item => item._uid === uid)
   if (target) target.enabled = Boolean(value)
+  delete testStates[uid]
   if (value) {
     clearEnabledErrors()
   } else if (errors.models[uid]) {
@@ -99,6 +137,7 @@ function removeModel(index) {
   if (config.models.length <= 1) return
   const [removed] = config.models.splice(index, 1)
   if (removed && errors.models[removed._uid]) delete errors.models[removed._uid]
+  if (removed) delete testStates[removed._uid]
 }
 
 function moveModel(index, offset) {
@@ -152,6 +191,44 @@ function save() {
       model: String(item.model || '').trim(),
     })),
   })
+}
+
+async function testModel(index) {
+  const model = config.models[index]
+  if (!model) return
+  const uid = model._uid
+  const fieldErrors = {}
+  if (!isValidUrl(model.base_url)) fieldErrors.base_url = '请输入有效的 http(s) Base URL'
+  if (!String(model.model || '').trim()) fieldErrors.model = '请输入模型 ID'
+  if (Object.keys(fieldErrors).length) {
+    errors.models[uid] = { ...(errors.models[uid] || {}), ...fieldErrors }
+    testStates[uid] = { loading: false, success: false, message: '请先补全模型配置' }
+    return
+  }
+
+  testStates[uid] = { loading: true, success: null, message: '' }
+  try {
+    const response = await props.api.post(`plugin/${props.pluginId}/test_model`, {
+      name: model.name,
+      base_url: model.base_url,
+      api_key: model.api_key,
+      model: model.model,
+    })
+    const result = pickTestResult(response)
+    if (!result) {
+      testStates[uid] = { loading: false, success: false, message: '测试失败：接口未返回有效结果' }
+      return
+    }
+    const success = result.success === true
+    testStates[uid] = {
+      loading: false,
+      success,
+      message: String(result.message || (success ? '测试成功' : '测试失败')),
+    }
+  } catch (error) {
+    console.error(error)
+    testStates[uid] = { loading: false, success: false, message: testErrorMessage(error) }
+  }
 }
 </script>
 
@@ -271,7 +348,7 @@ function save() {
               hide-details="auto"
               :disabled="!model.enabled"
               :error-messages="modelErrors(model._uid).base_url"
-              @update:model-value="clearModelError(model._uid, 'base_url')"
+              @update:model-value="onFieldChange(model._uid, 'base_url')"
             />
           </VCol>
           <VCol cols="12" md="4">
@@ -283,10 +360,10 @@ function save() {
               hide-details="auto"
               :disabled="!model.enabled"
               :error-messages="modelErrors(model._uid).model"
-              @update:model-value="clearModelError(model._uid, 'model')"
+              @update:model-value="onFieldChange(model._uid, 'model')"
             />
           </VCol>
-          <VCol cols="12">
+          <VCol cols="12" md="5" offset-md="3">
             <VTextField
               v-model="model.api_key"
               type="password"
@@ -295,7 +372,30 @@ function save() {
               density="comfortable"
               hide-details="auto"
               :disabled="!model.enabled"
+              @update:model-value="onFieldChange(model._uid, 'api_key')"
             />
+          </VCol>
+          <VCol cols="12" md="4" class="d-flex flex-column justify-center align-start">
+            <VBtn
+              color="primary"
+              variant="tonal"
+              :loading="testStateOf(model._uid).loading"
+              :disabled="!model.enabled || testStateOf(model._uid).loading"
+              @click="testModel(index)"
+            >
+              测试
+            </VBtn>
+            <div
+              v-if="testStateOf(model._uid).message"
+              class="text-caption mt-1"
+              :class="testStateOf(model._uid).success === true
+                ? 'text-success'
+                : testStateOf(model._uid).success === false
+                  ? 'text-error'
+                  : 'text-medium-emphasis'"
+            >
+              {{ testStateOf(model._uid).message }}
+            </div>
           </VCol>
         </VRow>
       </VCardText>

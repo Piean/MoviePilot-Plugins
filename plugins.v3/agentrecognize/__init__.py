@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import time
 from typing import Any, Optional
 
 try:  # MoviePilot 3.1+ 的稳定 SDK 入口
@@ -28,8 +29,15 @@ except ImportError:  # 早期 3.x 兼容
 
         logger = logging.getLogger("AgentRecognize")
 
-from .config import PluginConfig, default_config_dict
-from .llm import OpenAICompatibleClient
+from .config import (
+    ModelProfile,
+    PluginConfig,
+    default_config_dict,
+    is_valid_base_url,
+    normalize_base_url,
+)
+from .llm import ModelCallError, OpenAICompatibleClient
+from .prompts import build_connection_test_messages, parse_json_object
 from .recognizer import RecognitionEngine, RecognitionOutcome
 from .runtime import bypass_guard, is_bypassed, run_coroutine_sync
 from .schemas import (
@@ -87,7 +95,7 @@ class AgentRecognize(_PluginBase):
     plugin_name = "AI智能识别"
     plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "1.0.2"
+    plugin_version = "1.0.3"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10
@@ -431,7 +439,7 @@ class AgentRecognize(_PluginBase):
         return []
 
     def get_api(self) -> list[dict[str, Any]]:
-        """注册只读的最近识别记录接口。"""
+        """注册最近记录查询与模型配置测试接口。"""
         return [
             {
                 "path": "/history",
@@ -439,6 +447,13 @@ class AgentRecognize(_PluginBase):
                 "methods": ["GET"],
                 "auth": "bear",
                 "summary": "查询最近识别记录",
+            },
+            {
+                "path": "/test_model",
+                "endpoint": self.api_test_model,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "测试模型配置",
             }
         ]
 
@@ -447,3 +462,48 @@ class AgentRecognize(_PluginBase):
         if self._history is None:
             return {"items": [], "stats": {"attempts": 0, "success": 0, "model_failed": 0, "mp_failed": 0}, "total": 0}
         return self._history.snapshot()
+
+    async def api_test_model(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """使用标准 Chat Completions 请求测试单个模型配置并返回结果。"""
+        if not isinstance(payload, dict):
+            return {"success": False, "message": "请求参数格式错误"}
+        base_url = normalize_base_url(payload.get("base_url"))
+        model = str(payload.get("model") or "").strip()
+        api_key = str(payload.get("api_key") or "").strip()
+        name = str(payload.get("name") or "").strip()
+        if not is_valid_base_url(base_url):
+            return {"success": False, "message": "请填写有效的 http(s) Base URL"}
+        if not model:
+            return {"success": False, "message": "请填写模型 ID"}
+
+        profile = ModelProfile(
+            name=name,
+            enabled=True,
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+        )
+        started = time.perf_counter()
+        try:
+            completion = await OpenAICompatibleClient(timeout=30.0).complete_json(
+                profile,
+                build_connection_test_messages(),
+            )
+            parsed = parse_json_object(completion.content)
+            if not isinstance(parsed, dict):
+                return {"success": False, "message": "测试失败：模型未返回 JSON object"}
+            elapsed = max(0, int((time.perf_counter() - started) * 1000))
+            return {
+                "success": True,
+                "message": f"测试成功，耗时 {elapsed} ms",
+                "data": {
+                    "latency_ms": elapsed,
+                    "usage": completion.usage,
+                },
+            }
+        except asyncio.CancelledError:
+            raise
+        except ModelCallError as exc:
+            return {"success": False, "message": f"测试失败：{exc}"}
+        except Exception as exc:  # noqa: BLE001
+            return {"success": False, "message": f"测试失败：{exc}"}

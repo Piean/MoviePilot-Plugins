@@ -204,6 +204,20 @@ def build_messages(meta_payload: dict[str, Any], language: str) -> list[dict[str
     ]
 
 
+def build_connection_test_messages() -> list[dict[str, str]]:
+    """构造最小连接测试请求：验证模型可访问且能返回 JSON。"""
+    return [
+        {
+            "role": "system",
+            "content": (
+                "You are a connection test. Reply with exactly one JSON object and no Markdown: "
+                '{"status":"ok"}'
+            ),
+        },
+        {"role": "user", "content": "ping"},
+    ]
+
+
 def _strip_code_fence(text: str) -> str:
     stripped = text.strip()
     if not stripped.startswith("```"):
