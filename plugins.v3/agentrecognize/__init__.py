@@ -95,7 +95,7 @@ class AgentRecognize(_PluginBase):
     plugin_name = "AI智能识别"
     plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "1.0.5"
+    plugin_version = "1.0.6"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10
@@ -315,8 +315,9 @@ class AgentRecognize(_PluginBase):
 
         source_enum = MediaSource.Douban if target == SOURCE_DOUBAN else MediaSource.TMDB
         logger.info(
-            f"AgentRecognize 按 {target} 精确 ID 调用 MP：{primary.media_id} "
-            f"({primary.type})"
+            f"===== AgentRecognize 调用 MP 精确识别 | media_source={target} | "
+            f"media_id={primary.media_id} | mtype={primary.type} | "
+            f"episode_group={episode_group} | cache=True | 候选标题={primary.title} ====="
         )
         with bypass_guard():
             result = await self.chain.async_run_module(
@@ -329,6 +330,7 @@ class AgentRecognize(_PluginBase):
                 cache=True,
             )
         if result is None:
+            logger.warning(f"AgentRecognize MP 精确识别未返回结果：{target}:{primary.media_id}")
             return None
         if not self._mp_result_matches(result, target=target, primary=primary):
             logger.warning(
@@ -339,6 +341,10 @@ class AgentRecognize(_PluginBase):
 
         localized = copy.deepcopy(result)
         self._apply_language(localized, primary)
+        logger.info(
+            f"AgentRecognize MP 精确识别成功：{target}:{primary.media_id} "
+            f"标题={localized.title} 语言覆盖={primary.title}"
+        )
         return localized
 
     @staticmethod

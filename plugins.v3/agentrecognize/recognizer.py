@@ -69,7 +69,7 @@ def _short_text(value: Any, limit: int = 200) -> str:
 
 
 def _format_messages_for_log(messages: list[dict[str, Any]]) -> str:
-    """把实际发送给模型的 messages 原样拼成可读日志。"""
+    """把实际发送给模型的 messages 原样拼成可读日志（不含 API Key）。"""
     parts: list[str] = []
     for message in messages:
         role = str(message.get("role") or "")
@@ -81,6 +81,22 @@ def _format_messages_for_log(messages: list[dict[str, Any]]) -> str:
                 content = str(content)
         parts.append(f"[{role}]\n{content}")
     return "\n\n".join(parts)
+
+
+def _format_recognition_for_log(recognition: Optional[ModelRecognition]) -> str:
+    """把解析后的双源候选写成可读摘要。"""
+    if recognition is None:
+        return "（未解析出结构化结果）"
+    lines = [
+        f"same_media = {recognition.same_media}",
+        f"comparison = {recognition.comparison or '（空）'}",
+    ]
+    for label, candidate in (("douban", recognition.douban), ("tmdb", recognition.tmdb)):
+        if candidate is None:
+            lines.append(f"{label} = （空）")
+        else:
+            lines.append(f"{label} = {json.dumps(candidate.summary(), ensure_ascii=False)}")
+    return "\n".join(lines)
 
 
 class RecognitionEngine:
@@ -112,6 +128,47 @@ class RecognitionEngine:
                 func(message)
             except Exception:
                 pass
+
+    def _log_exchange(
+        self,
+        *,
+        profile: ModelProfile,
+        display_index: int,
+        attempt: int,
+        attempts_per_model: int,
+        language: str,
+        target: str,
+        messages: list[dict[str, Any]],
+    ) -> None:
+        """在调用前打印完整提示词，便于核对模型收到的输入。"""
+        self._log(
+            "info",
+            f"===== AgentRecognize 模型请求 | 优先级 {display_index} | {profile.public_label()} "
+            f"| 模型 {profile.model} | 第 {attempt}/{attempts_per_model} 次 | "
+            f"语言 {language} | 原生源 {target} | 超时 {profile.timeout_seconds}s =====\n"
+            + _format_messages_for_log(messages)
+            + "\n===== 请求结束 =====",
+        )
+
+    def _log_response(
+        self,
+        *,
+        profile: ModelProfile,
+        attempt: int,
+        raw: str,
+        usage: dict[str, int],
+        recognition: Optional[ModelRecognition],
+    ) -> None:
+        """打印模型原始返回与结构化解析结果。"""
+        self._log(
+            "info",
+            f"===== AgentRecognize 模型原始返回 | {profile.public_label()} | 第 {attempt} 次 "
+            f"| usage={json.dumps(usage, ensure_ascii=False)} =====\n"
+            + raw
+            + "\n----- 解析结果 -----\n"
+            + _format_recognition_for_log(recognition)
+            + "\n===== 返回结束 =====",
+        )
 
     def _record(self, records: list[dict[str, Any]], record: dict[str, Any]) -> None:
         records.append(record)
@@ -236,6 +293,11 @@ class RecognitionEngine:
 
         payload = extract_media_metadata(meta)
         messages = self._client.build_request_messages(payload, cfg.language)
+        self._log(
+            "info",
+            f"AgentRecognize 开始识别：源={target} 语言={cfg.language} 重试={cfg.retry_count} "
+            f"启用模型数={len(enabled_positions)} 输入={json.dumps(payload, ensure_ascii=False)}",
+        )
         requested_type = normalize_media_type(mtype)
         attempts_per_model = 1 + int(cfg.retry_count)
         records: list[dict[str, Any]] = []
@@ -260,30 +322,36 @@ class RecognitionEngine:
                 started = self._clock()
                 usage: dict[str, int] = {}
                 recognition: Optional[ModelRecognition] = None
+                chat: Optional[ChatCompletion] = None
                 last_model_index = display_index
                 last_model_label = profile.public_label()
                 last_attempt = attempt
                 model_calls += 1
                 try:
-                    if attempt == 1:
-                        self._log(
-                            "info",
-                            f"AgentRecognize 模型 {last_model_label} 第 {attempt}/{attempts_per_model} 次调用提示词：\n"
-                            + _format_messages_for_log(messages),
-                        )
-                    chat: ChatCompletion = await self._client.complete_json(profile, messages)
-                    self._log(
-                        "info",
-                        f"AgentRecognize 模型 {last_model_label} 第 {attempt}/{attempts_per_model} 次原始输出：\n"
-                        + chat.content,
+                    self._log_exchange(
+                        profile=profile,
+                        display_index=display_index,
+                        attempt=attempt,
+                        attempts_per_model=attempts_per_model,
+                        language=cfg.language,
+                        target=target,
+                        messages=messages,
                     )
+                    chat = await self._client.complete_json(profile, messages)
                     usage = dict(chat.usage or {})
                     parsed_payload = parse_json_object(chat.content)
                     recognition = parse_model_response(parsed_payload)
+                    self._log_response(
+                        profile=profile,
+                        attempt=attempt,
+                        raw=chat.content,
+                        usage=usage,
+                        recognition=recognition,
+                    )
                     if not recognition.same_media:
                         raise ModelAttemptError(
                             "same_media_false",
-                            "模型判断豆瓣与 TMDB 不是同一影视",
+                            f"模型判断豆瓣与 TMDB 不是同一影视：{recognition.comparison or '未给出理由'}",
                         )
                     primary = recognition.candidate_for(target)
                     if primary is None:
@@ -350,6 +418,10 @@ class RecognitionEngine:
                     previous_error = None
                     duration = (self._clock() - started) * 1000.0
                     last_reason = "invalid_response"
+                    self._log(
+                        "warning",
+                        f"模型响应解析失败，原始输出：\n{chat.content if chat is not None else '（无响应对象）'}",
+                    )
                     record = self._make_record(
                         payload=payload,
                         target_source=target,
