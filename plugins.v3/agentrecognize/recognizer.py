@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -65,6 +66,21 @@ def _iso_now() -> str:
 def _short_text(value: Any, limit: int = 200) -> str:
     text = str(value or "").strip().replace("\n", " ")
     return text[:limit]
+
+
+def _format_messages_for_log(messages: list[dict[str, Any]]) -> str:
+    """把实际发送给模型的 messages 原样拼成可读日志。"""
+    parts: list[str] = []
+    for message in messages:
+        role = str(message.get("role") or "")
+        content = message.get("content")
+        if not isinstance(content, str):
+            try:
+                content = json.dumps(content, ensure_ascii=False)
+            except Exception:
+                content = str(content)
+        parts.append(f"[{role}]\n{content}")
+    return "\n\n".join(parts)
 
 
 class RecognitionEngine:
@@ -249,7 +265,18 @@ class RecognitionEngine:
                 last_attempt = attempt
                 model_calls += 1
                 try:
+                    if attempt == 1:
+                        self._log(
+                            "info",
+                            f"AgentRecognize 模型 {last_model_label} 第 {attempt}/{attempts_per_model} 次调用提示词：\n"
+                            + _format_messages_for_log(messages),
+                        )
                     chat: ChatCompletion = await self._client.complete_json(profile, messages)
+                    self._log(
+                        "info",
+                        f"AgentRecognize 模型 {last_model_label} 第 {attempt}/{attempts_per_model} 次原始输出：\n"
+                        + chat.content,
+                    )
                     usage = dict(chat.usage or {})
                     parsed_payload = parse_json_object(chat.content)
                     recognition = parse_model_response(parsed_payload)
