@@ -85,12 +85,9 @@ class AgentRecognize(_PluginBase):
     """基于模型双源判定的 MoviePilot 识别增强插件。"""
 
     plugin_name = "AI智能识别"
-    plugin_desc = (
-        "使用按顺序启用的 OpenAI 兼容模型同时给出豆瓣与 TMDB 的 mediainfo "
-        "及同一影视判断，再按当前原生识别源的精确 ID 调用 MoviePilot 识别。"
-    )
+    plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "1.0.1"
+    plugin_version = "1.0.2"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10

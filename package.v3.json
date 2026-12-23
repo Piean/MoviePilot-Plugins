@@ -1,15 +1,16 @@
 {
   "AgentRecognize": {
     "name": "AI智能识别",
-    "description": "使用按顺序启用的 OpenAI 兼容模型同时给出豆瓣与 TMDB 的 mediainfo 及同一影视判断，再按当前原生识别源的精确 ID 调用 MoviePilot 识别。",
+    "description": "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。",
     "labels": "AI,识别,LLM,豆瓣,TMDB",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "icon": "AgentRecognize.png",
     "author": "Piean",
     "level": 1,
     "system_version": ">=3.0.0",
     "plugin_readme": "https://raw.githubusercontent.com/Piean/MoviePilot-Plugins/main/plugins.v3/agentrecognize/README.md",
     "history": {
+      "v1.0.2": "优化配置页：精简说明，模式/语言/重试并排，新增模型按钮移到列表底部，保存错误直接标红对应输入框。",
       "v1.0.1": "插件名称改为 AI智能识别，作者改为 Piean。",
       "v1.0.0": "首次发布：多模型启用与顺序、全局重试、单请求双源 mediainfo 与 same_media 判断、按原生识别源精确 ID 调用 MP、中文/英文识别元数据、最近记录。"
     }

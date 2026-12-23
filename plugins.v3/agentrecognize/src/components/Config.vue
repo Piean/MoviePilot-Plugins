@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive } from 'vue'
 
 const props = defineProps({
   initialConfig: { type: Object, default: () => ({}) },
@@ -52,7 +52,35 @@ const config = reactive({
   retry_count: safeRetry(props.initialConfig?.retry_count),
   models: initialModels(),
 })
-const errors = ref([])
+const errors = reactive({ retry_count: '', models: {} })
+
+function modelErrors(uid) {
+  return errors.models[uid] || {}
+}
+
+function clearModelError(uid, field) {
+  const fieldErrors = errors.models[uid]
+  if (!fieldErrors) return
+  delete fieldErrors[field]
+  if (!Object.keys(fieldErrors).length) delete errors.models[uid]
+}
+
+function clearEnabledErrors() {
+  for (const uid of Object.keys(errors.models)) {
+    delete errors.models[uid].enabled
+    if (!Object.keys(errors.models[uid]).length) delete errors.models[uid]
+  }
+}
+
+function onEnabledChange(uid, value) {
+  const target = config.models.find(item => item._uid === uid)
+  if (target) target.enabled = Boolean(value)
+  if (value) {
+    clearEnabledErrors()
+  } else if (errors.models[uid]) {
+    delete errors.models[uid]
+  }
+}
 
 function isValidUrl(value) {
   try {
@@ -68,7 +96,9 @@ function addModel() {
 }
 
 function removeModel(index) {
-  config.models.splice(index, 1)
+  if (config.models.length <= 1) return
+  const [removed] = config.models.splice(index, 1)
+  if (removed && errors.models[removed._uid]) delete errors.models[removed._uid]
 }
 
 function moveModel(index, offset) {
@@ -79,24 +109,36 @@ function moveModel(index, offset) {
 }
 
 function validate() {
-  const issues = []
-  const enabledModels = config.models.filter(item => item.enabled)
-  if (!enabledModels.length) issues.push('至少启用一个模型。')
-  config.models.forEach((item, index) => {
+  let valid = true
+  errors.retry_count = ''
+  for (const uid of Object.keys(errors.models)) delete errors.models[uid]
+
+  if (!config.models.some(item => item.enabled) && config.models.length) {
+    errors.models[config.models[0]._uid] = { enabled: '至少启用一个模型' }
+    valid = false
+  }
+
+  config.models.forEach(item => {
     if (!item.enabled) return
-    if (!isValidUrl(item.base_url)) issues.push(`第 ${index + 1} 个已启用模型缺少合法的 http(s) Base URL。`)
-    if (!String(item.model || '').trim()) issues.push(`第 ${index + 1} 个已启用模型缺少模型 ID。`)
+    const fieldErrors = {}
+    if (!isValidUrl(item.base_url)) fieldErrors.base_url = '请输入有效的 http(s) Base URL'
+    if (!String(item.model || '').trim()) fieldErrors.model = '请输入模型 ID'
+    if (Object.keys(fieldErrors).length) {
+      errors.models[item._uid] = fieldErrors
+      valid = false
+    }
   })
+
   const retries = Number(config.retry_count)
   if (!Number.isInteger(retries) || retries < 0 || retries > 5) {
-    issues.push('重试次数必须是 0–5 的整数。')
+    errors.retry_count = '请输入 0–5 的整数'
+    valid = false
   }
-  return issues
+  return valid
 }
 
 function save() {
-  errors.value = validate()
-  if (errors.value.length) return
+  if (!validate()) return
   emit('save', {
     enabled: Boolean(config.enabled),
     mode: config.mode,
@@ -115,10 +157,10 @@ function save() {
 
 <template>
   <div class="pa-5">
-    <div class="text-h6 mb-2">AI智能识别</div>
-    <VAlert type="info" variant="tonal" class="mb-4">
-      模型会一次返回豆瓣 mediainfo、TMDB mediainfo 和 same_media 判断。只有模型判定为同一影视后，才会按当前 MP 原生识别源的精确 ID 调用 MP 识别一次；MP 识别失败时交回 MP 自己的规则处理。模型按下方顺序启用，数组顺序即优先级。
-    </VAlert>
+    <div class="text-h6 mb-1">AI智能识别</div>
+    <div class="text-body-2 text-medium-emphasis mb-4">
+      按启用顺序依次尝试模型，匹配成功后交给 MoviePilot 处理。
+    </div>
 
     <VSwitch v-model="config.enabled" color="primary" label="启用插件" />
     <VRow class="mt-2">
@@ -129,40 +171,40 @@ function save() {
           item-title="title"
           item-value="value"
           label="识别模式"
+          density="comfortable"
+          hide-details="auto"
         />
       </VCol>
-      <VCol cols="12" md="6">
+      <VCol cols="6" md="3">
         <VSelect
           v-model="config.language"
           :items="languageOptions"
           item-title="title"
           item-value="value"
-          label="识别元数据语言（标题 / 简介）"
+          label="识别语言"
+          density="comfortable"
+          hide-details="auto"
+        />
+      </VCol>
+      <VCol cols="6" md="3">
+        <VTextField
+          v-model.number="config.retry_count"
+          type="number"
+          min="0"
+          max="5"
+          step="1"
+          label="重试次数"
+          density="comfortable"
+          hide-details="auto"
+          :error-messages="errors.retry_count"
+          @update:model-value="errors.retry_count = ''"
         />
       </VCol>
     </VRow>
 
-    <VTextField
-      v-model.number="config.retry_count"
-      type="number"
-      min="0"
-      max="5"
-      step="1"
-      label="失败重试次数（所有启用模型共用）"
-      hint="默认 0，不重试。每个启用模型最多尝试 1 + 重试次数 次；模型阶段失败才重试/切换模型。"
-      persistent-hint
-      class="mt-2"
-    />
-
-    <div class="d-flex align-center mt-6 mb-2">
-      <div class="text-subtitle-1 font-weight-medium">模型列表（从上到下优先级递减）</div>
-      <VSpacer />
-      <VBtn color="primary" variant="tonal" prepend-icon="mdi-plus" @click="addModel">新增模型</VBtn>
+    <div class="text-subtitle-1 font-weight-medium mt-6 mb-2">
+      模型列表（从上到下优先级递减）
     </div>
-
-    <VAlert v-if="errors.length" type="error" variant="tonal" class="mb-3">
-      <div v-for="(issue, index) in errors" :key="index">{{ issue }}</div>
-    </VAlert>
 
     <VCard
       v-for="(model, index) in config.models"
@@ -174,11 +216,13 @@ function save() {
         <div class="d-flex align-center flex-wrap ga-2 mb-2">
           <VChip color="primary" size="small">优先级 {{ index + 1 }}</VChip>
           <VSwitch
-            v-model="model.enabled"
+            :model-value="model.enabled"
             color="primary"
             label="启用此模型"
             density="compact"
-            hide-details
+            hide-details="auto"
+            :error-messages="modelErrors(model._uid).enabled"
+            @update:model-value="value => onEnabledChange(model._uid, value)"
           />
           <VSpacer />
           <VBtn
@@ -201,6 +245,7 @@ function save() {
             size="small"
             variant="text"
             color="error"
+            :disabled="config.models.length <= 1"
             @click="removeModel(index)"
           >
             删除
@@ -214,6 +259,7 @@ function save() {
               label="备注名"
               placeholder="主模型 / 备用模型"
               density="comfortable"
+              hide-details="auto"
             />
           </VCol>
           <VCol cols="12" md="5">
@@ -222,7 +268,10 @@ function save() {
               label="Base URL"
               placeholder="https://api.openai.com/v1"
               density="comfortable"
+              hide-details="auto"
               :disabled="!model.enabled"
+              :error-messages="modelErrors(model._uid).base_url"
+              @update:model-value="clearModelError(model._uid, 'base_url')"
             />
           </VCol>
           <VCol cols="12" md="4">
@@ -231,7 +280,10 @@ function save() {
               label="模型 ID"
               placeholder="gpt-4.1-mini"
               density="comfortable"
+              hide-details="auto"
               :disabled="!model.enabled"
+              :error-messages="modelErrors(model._uid).model"
+              @update:model-value="clearModelError(model._uid, 'model')"
             />
           </VCol>
           <VCol cols="12">
@@ -241,12 +293,17 @@ function save() {
               autocomplete="new-password"
               label="API Key"
               density="comfortable"
+              hide-details="auto"
               :disabled="!model.enabled"
             />
           </VCol>
         </VRow>
       </VCardText>
     </VCard>
+
+    <VBtn color="primary" variant="tonal" prepend-icon="mdi-plus" block @click="addModel">
+      新增模型
+    </VBtn>
 
     <div class="d-flex justify-end ga-2 mt-5">
       <VBtn variant="text" @click="emit('close')">关闭</VBtn>
