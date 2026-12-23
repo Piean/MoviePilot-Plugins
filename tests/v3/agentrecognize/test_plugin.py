@@ -557,6 +557,7 @@ def test_model_test_api_validates_and_reports_success():
                     "base_url": "https://provider.test/v1/",
                     "api_key": "secret",
                     "model": "demo-model",
+                    "timeout_seconds": 17,
                 }
             )
         )
@@ -567,6 +568,7 @@ def test_model_test_api_validates_and_reports_success():
     assert "测试成功" in result["message"]
     assert captured["profile"].model == "demo-model"
     assert captured["profile"].base_url == "https://provider.test/v1"
+    assert captured["profile"].timeout_seconds == 17
     assert "status" in captured["messages"][0]["content"]
     routes = {item["path"]: item for item in plugin.get_api()}
     assert routes["/test_model"]["methods"] == ["POST"]

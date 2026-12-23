@@ -193,7 +193,7 @@ class OpenAICompatibleClient:
     def __init__(
         self,
         *,
-        timeout: float = 30.0,
+        timeout: float = 60.0,
         transport: Optional[Transport] = None,
         messages_builder: Callable[[dict[str, Any], str], list[dict[str, str]]] = build_messages,
         max_concurrency: int = 2,
@@ -211,12 +211,13 @@ class OpenAICompatibleClient:
         url: str,
         headers: dict[str, str],
         payload: dict[str, Any],
+        timeout: float,
     ) -> tuple[int, dict[str, str], Any]:
         transport = self._transport or _default_transport
         try:
             return await asyncio.wait_for(
-                transport(url, headers, payload, self._timeout),
-                timeout=self._timeout + 2.0,
+                transport(url, headers, payload, timeout),
+                timeout=timeout + 2.0,
             )
         except asyncio.TimeoutError as exc:
             raise ModelCallError("模型请求超时", kind="timeout", retryable=True) from exc
@@ -234,13 +235,14 @@ class OpenAICompatibleClient:
         url: str,
         headers: dict[str, str],
         payload: dict[str, Any],
+        timeout: float,
     ) -> tuple[int, dict[str, str], Any, Any]:
         payload_with_format = dict(payload)
         payload_with_format["response_format"] = {"type": "json_object"}
-        status, response_headers, body = await self._send(url, headers, payload_with_format)
+        status, response_headers, body = await self._send(url, headers, payload_with_format, timeout)
         if status == 400:
             # 某些 OpenAI 兼容代理不接受 response_format；去掉后重发一次，不计模型重试。
-            status, response_headers, body = await self._send(url, headers, dict(payload))
+            status, response_headers, body = await self._send(url, headers, dict(payload), timeout)
         return status, response_headers, body, payload_with_format
 
     async def complete_json(
@@ -266,11 +268,17 @@ class OpenAICompatibleClient:
             "messages": messages,
             "stream": False,
         }
+        raw_timeout = getattr(profile, "timeout_seconds", None)
+        try:
+            timeout = float(raw_timeout if raw_timeout is not None else 60)
+        except (TypeError, ValueError):
+            timeout = 60.0
+        timeout = max(1.0, min(600.0, timeout))
 
         try:
             async with self._limiter:
                 status, response_headers, body, _ = await self._post_with_response_format(
-                    url, headers, payload
+                    url, headers, payload, timeout
                 )
         except ModelCallError:
             raise

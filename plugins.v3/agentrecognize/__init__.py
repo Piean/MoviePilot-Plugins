@@ -95,7 +95,7 @@ class AgentRecognize(_PluginBase):
     plugin_name = "AI智能识别"
     plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "1.0.3"
+    plugin_version = "1.0.4"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10
@@ -476,16 +476,19 @@ class AgentRecognize(_PluginBase):
         if not model:
             return {"success": False, "message": "请填写模型 ID"}
 
-        profile = ModelProfile(
-            name=name,
-            enabled=True,
-            base_url=base_url,
-            api_key=api_key,
-            model=model,
+        profile = ModelProfile.from_dict(
+            {
+                "name": name,
+                "enabled": True,
+                "base_url": base_url,
+                "api_key": api_key,
+                "model": model,
+                "timeout_seconds": payload.get("timeout_seconds", 60),
+            }
         )
         started = time.perf_counter()
         try:
-            completion = await OpenAICompatibleClient(timeout=30.0).complete_json(
+            completion = await OpenAICompatibleClient(timeout=profile.timeout_seconds).complete_json(
                 profile,
                 build_connection_test_messages(),
             )

@@ -1,6 +1,6 @@
 # AI智能识别（AgentRecognize）
 
-> **状态：v1.0.3 已实现，待你在真实 MoviePilot 环境验收。**
+> **状态：v1.0.4 已实现，待你在真实 MoviePilot 环境验收。**
 >
 > 本仓库是独立插件项目；三个上游源码快照位于同级的 `~/Documents/Projects/`。
 

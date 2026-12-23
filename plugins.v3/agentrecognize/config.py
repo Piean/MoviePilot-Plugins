@@ -15,6 +15,9 @@ VALID_MODES = ("ai_first", "mp_fallback")
 VALID_LANGUAGES = ("zh", "en")
 MAX_MODELS = 20
 MAX_RETRY_COUNT = 5
+DEFAULT_TIMEOUT_SECONDS = 60
+MIN_TIMEOUT_SECONDS = 1
+MAX_TIMEOUT_SECONDS = 600
 
 
 def _as_bool(value: Any, default: bool = False) -> bool:
@@ -39,6 +42,14 @@ def _as_int(value: Any, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def normalize_timeout_seconds(value: Any) -> int:
+    """规范化单模型超时（秒）；默认 60 秒，限制在 1–600 秒。"""
+    if value is None or value == "":
+        return DEFAULT_TIMEOUT_SECONDS
+    seconds = _as_int(value, DEFAULT_TIMEOUT_SECONDS)
+    return max(MIN_TIMEOUT_SECONDS, min(MAX_TIMEOUT_SECONDS, seconds))
 
 
 def _clean_text(value: Any) -> str:
@@ -82,6 +93,7 @@ class ModelProfile:
     base_url: str = ""
     api_key: str = ""
     model: str = ""
+    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
 
     @classmethod
     def from_dict(cls, data: Any) -> "ModelProfile":
@@ -93,6 +105,7 @@ class ModelProfile:
             base_url=normalize_base_url(data.get("base_url")),
             api_key=_clean_text(data.get("api_key")),
             model=_clean_text(data.get("model")),
+            timeout_seconds=normalize_timeout_seconds(data.get("timeout_seconds")),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -102,6 +115,7 @@ class ModelProfile:
             "base_url": self.base_url,
             "api_key": self.api_key,
             "model": self.model,
+            "timeout_seconds": int(self.timeout_seconds),
         }
 
     @property

@@ -1,5 +1,5 @@
 <script setup>
-import { reactive } from 'vue'
+import { onBeforeUnmount, reactive } from 'vue'
 
 const props = defineProps({
   initialConfig: { type: Object, default: () => ({}) },
@@ -30,6 +30,7 @@ function normalizeModel(item) {
     base_url: typeof value.base_url === 'string' ? value.base_url : '',
     api_key: typeof value.api_key === 'string' ? value.api_key : '',
     model: typeof value.model === 'string' ? value.model : '',
+    timeout_seconds: safeTimeout(value.timeout_seconds),
   }
 }
 
@@ -45,6 +46,13 @@ function safeRetry(value) {
   return Math.max(0, Math.min(5, Math.trunc(parsed)))
 }
 
+function safeTimeout(value) {
+  if (value === undefined || value === null || value === '') return 60
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return 60
+  return Math.max(1, Math.min(600, Math.trunc(parsed)))
+}
+
 const config = reactive({
   enabled: Boolean(props.initialConfig?.enabled),
   mode: props.initialConfig?.mode === 'ai_first' ? 'ai_first' : 'mp_fallback',
@@ -54,6 +62,8 @@ const config = reactive({
 })
 const errors = reactive({ retry_count: '', models: {} })
 const testStates = reactive({})
+const testTimers = new Map()
+const TEST_RESULT_HOLD_MS = 5000
 
 function modelErrors(uid) {
   return errors.models[uid] || {}
@@ -67,12 +77,48 @@ function clearModelError(uid, field) {
 }
 
 function testStateOf(uid) {
-  return testStates[uid] || { loading: false, success: null, message: '' }
+  return testStates[uid] || { phase: 'idle', message: '' }
+}
+
+function testButtonText(uid) {
+  const phase = testStateOf(uid).phase
+  if (phase === 'success') return '成功'
+  if (phase === 'failed') return '失败'
+  if (phase === 'loading') return ''
+  return '测试'
+}
+
+function testButtonColor(uid) {
+  const phase = testStateOf(uid).phase
+  if (phase === 'success') return 'success'
+  if (phase === 'failed') return 'error'
+  return 'primary'
+}
+
+function clearTestTimer(uid) {
+  const timer = testTimers.get(uid)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    testTimers.delete(uid)
+  }
+}
+
+function clearTestState(uid) {
+  clearTestTimer(uid)
+  delete testStates[uid]
+}
+
+function resetTestStateLater(uid) {
+  clearTestTimer(uid)
+  testTimers.set(uid, window.setTimeout(() => {
+    delete testStates[uid]
+    testTimers.delete(uid)
+  }, TEST_RESULT_HOLD_MS))
 }
 
 function onFieldChange(uid, field) {
   clearModelError(uid, field)
-  delete testStates[uid]
+  clearTestState(uid)
 }
 
 function pickTestResult(response) {
@@ -112,7 +158,7 @@ function clearEnabledErrors() {
 function onEnabledChange(uid, value) {
   const target = config.models.find(item => item._uid === uid)
   if (target) target.enabled = Boolean(value)
-  delete testStates[uid]
+  clearTestState(uid)
   if (value) {
     clearEnabledErrors()
   } else if (errors.models[uid]) {
@@ -137,7 +183,7 @@ function removeModel(index) {
   if (config.models.length <= 1) return
   const [removed] = config.models.splice(index, 1)
   if (removed && errors.models[removed._uid]) delete errors.models[removed._uid]
-  if (removed) delete testStates[removed._uid]
+  if (removed) clearTestState(removed._uid)
 }
 
 function moveModel(index, offset) {
@@ -162,6 +208,10 @@ function validate() {
     const fieldErrors = {}
     if (!isValidUrl(item.base_url)) fieldErrors.base_url = '请输入有效的 http(s) Base URL'
     if (!String(item.model || '').trim()) fieldErrors.model = '请输入模型 ID'
+    const timeout = Number(item.timeout_seconds)
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) {
+      fieldErrors.timeout_seconds = '请输入 1–600 的整数'
+    }
     if (Object.keys(fieldErrors).length) {
       errors.models[item._uid] = fieldErrors
       valid = false
@@ -189,6 +239,7 @@ function save() {
       base_url: String(item.base_url || '').trim(),
       api_key: String(item.api_key || '').trim(),
       model: String(item.model || '').trim(),
+      timeout_seconds: safeTimeout(item.timeout_seconds),
     })),
   })
 }
@@ -200,36 +251,49 @@ async function testModel(index) {
   const fieldErrors = {}
   if (!isValidUrl(model.base_url)) fieldErrors.base_url = '请输入有效的 http(s) Base URL'
   if (!String(model.model || '').trim()) fieldErrors.model = '请输入模型 ID'
+  const timeout = Number(model.timeout_seconds)
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) {
+    fieldErrors.timeout_seconds = '请输入 1–600 的整数'
+  }
   if (Object.keys(fieldErrors).length) {
     errors.models[uid] = { ...(errors.models[uid] || {}), ...fieldErrors }
-    testStates[uid] = { loading: false, success: false, message: '请先补全模型配置' }
+    testStates[uid] = { phase: 'failed', message: '请先补全模型配置' }
+    resetTestStateLater(uid)
     return
   }
 
-  testStates[uid] = { loading: true, success: null, message: '' }
+  clearTestTimer(uid)
+  testStates[uid] = { phase: 'loading', message: '' }
   try {
     const response = await props.api.post(`plugin/${props.pluginId}/test_model`, {
       name: model.name,
       base_url: model.base_url,
       api_key: model.api_key,
       model: model.model,
+      timeout_seconds: safeTimeout(model.timeout_seconds),
     })
     const result = pickTestResult(response)
     if (!result) {
-      testStates[uid] = { loading: false, success: false, message: '测试失败：接口未返回有效结果' }
+      testStates[uid] = { phase: 'failed', message: '测试失败：接口未返回有效结果' }
+      resetTestStateLater(uid)
       return
     }
     const success = result.success === true
     testStates[uid] = {
-      loading: false,
-      success,
+      phase: success ? 'success' : 'failed',
       message: String(result.message || (success ? '测试成功' : '测试失败')),
     }
+    resetTestStateLater(uid)
   } catch (error) {
     console.error(error)
-    testStates[uid] = { loading: false, success: false, message: testErrorMessage(error) }
+    testStates[uid] = { phase: 'failed', message: testErrorMessage(error) }
+    resetTestStateLater(uid)
   }
 }
+
+onBeforeUnmount(() => {
+  for (const uid of Array.from(testTimers.keys())) clearTestTimer(uid)
+})
 </script>
 
 <template>
@@ -363,7 +427,7 @@ async function testModel(index) {
               @update:model-value="onFieldChange(model._uid, 'model')"
             />
           </VCol>
-          <VCol cols="12" md="5" offset-md="3">
+          <VCol cols="12" md="5">
             <VTextField
               v-model="model.api_key"
               type="password"
@@ -375,27 +439,34 @@ async function testModel(index) {
               @update:model-value="onFieldChange(model._uid, 'api_key')"
             />
           </VCol>
-          <VCol cols="12" md="4" class="d-flex flex-column justify-center align-start">
+          <VCol cols="12" md="3">
+            <VTextField
+              v-model.number="model.timeout_seconds"
+              type="number"
+              min="1"
+              max="600"
+              step="1"
+              label="超时（秒）"
+              placeholder="60"
+              density="comfortable"
+              hide-details="auto"
+              :disabled="!model.enabled"
+              :error-messages="modelErrors(model._uid).timeout_seconds"
+              @update:model-value="onFieldChange(model._uid, 'timeout_seconds')"
+            />
+          </VCol>
+          <VCol cols="12" md="4" class="d-flex align-center">
             <VBtn
-              color="primary"
+              :color="testButtonColor(model._uid)"
               variant="tonal"
-              :loading="testStateOf(model._uid).loading"
-              :disabled="!model.enabled || testStateOf(model._uid).loading"
+              :loading="testStateOf(model._uid).phase === 'loading'"
+              :disabled="!model.enabled || testStateOf(model._uid).phase === 'loading'"
+              :title="testStateOf(model._uid).message || '测试模型配置'"
+              style="width: 112px"
               @click="testModel(index)"
             >
-              测试
+              {{ testButtonText(model._uid) }}
             </VBtn>
-            <div
-              v-if="testStateOf(model._uid).message"
-              class="text-caption mt-1"
-              :class="testStateOf(model._uid).success === true
-                ? 'text-success'
-                : testStateOf(model._uid).success === false
-                  ? 'text-error'
-                  : 'text-medium-emphasis'"
-            >
-              {{ testStateOf(model._uid).message }}
-            </div>
           </VCol>
         </VRow>
       </VCardText>

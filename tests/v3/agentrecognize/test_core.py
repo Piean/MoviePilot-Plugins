@@ -85,6 +85,7 @@ def test_config_orders_enabled_models_and_clamps():
     assert cfg.retry_count == 5
     assert [m.name for m in cfg.models] == ["first", "disabled", "third"]
     assert [m.name for m in cfg.enabled_models()] == ["first", "third"]
+    assert cfg.models[0].timeout_seconds == 60
     assert cfg.models[0].base_url == "https://a.test/v1"
     assert cfg.models[2].base_url == "https://c.test/v1"
     assert cfg.is_ready()
@@ -230,7 +231,17 @@ def test_llm_client_builds_url_payload_and_parses_response():
     assert headers["Authorization"] == "Bearer secret"
     assert payload["model"] == "demo" and payload["stream"] is False
     assert payload["response_format"] == {"type": "json_object"}
-    assert timeout == 30.0
+    assert timeout == 60.0
+
+
+def test_llm_client_uses_per_model_timeout():
+    transport = _Transport([_http_ok({"status": "ok"})])
+    client = OpenAICompatibleClient(transport=transport)
+    profile = ModelProfile.from_dict(
+        {"base_url": "https://host.test/v1", "model": "demo", "timeout_seconds": 12}
+    )
+    asyncio.run(client.complete_json(profile, [{"role": "user", "content": "ping"}]))
+    assert transport.calls[0][3] == 12.0
 
 
 def test_llm_client_limits_concurrent_requests():
