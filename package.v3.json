@@ -1,0 +1,16 @@
+{
+  "AgentRecognize": {
+    "name": "AI 双源识别",
+    "description": "使用按顺序启用的 OpenAI 兼容模型同时给出豆瓣与 TMDB 的 mediainfo 及同一影视判断，再按当前原生识别源的精确 ID 调用 MoviePilot 识别。",
+    "labels": "AI,识别,LLM,豆瓣,TMDB",
+    "version": "1.0.0",
+    "icon": "AgentRecognize.png",
+    "author": "AgentRecognize",
+    "level": 1,
+    "system_version": ">=3.0.0",
+    "plugin_readme": "https://raw.githubusercontent.com/Piean/MoviePilot-Plugins/main/plugins.v3/agentrecognize/README.md",
+    "history": {
+      "v1.0.0": "首次发布：多模型启用与顺序、全局重试、单请求双源 mediainfo 与 same_media 判断、按原生识别源精确 ID 调用 MP、中文/英文识别元数据、最近记录。"
+    }
+  }
+}

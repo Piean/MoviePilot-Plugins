@@ -1,0 +1,452 @@
+"""
+AgentRecognize：MoviePilot V3 双源 AI 识别插件。
+
+模型一次返回豆瓣 / TMDB 两份 mediainfo 与 same_media 判断；模型阶段
+成功后将当前原生识别源的精确 ID 交给 MoviePilot 模块识别一次。
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+from typing import Any, Optional
+
+try:  # MoviePilot 3.1+ 的稳定 SDK 入口
+    from app.sdk.plugin import _PluginBase
+except ImportError:  # MoviePilot 3.0.x
+    from app.plugins import _PluginBase
+
+from app.schemas.types import MediaSource, MediaType
+from app.sdk.media import MediaInfo, MetaBase
+
+try:
+    from app.sdk.logging import logger
+except ImportError:  # 早期 3.x 兼容
+    try:
+        from app.core.log import logger  # type: ignore
+    except ImportError:
+        import logging
+
+        logger = logging.getLogger("AgentRecognize")
+
+from .config import PluginConfig, default_config_dict
+from .llm import OpenAICompatibleClient
+from .recognizer import RecognitionEngine, RecognitionOutcome
+from .runtime import bypass_guard, is_bypassed, run_coroutine_sync
+from .schemas import (
+    SOURCE_DOUBAN,
+    SOURCE_TMDB,
+    TYPE_MOVIE,
+    TYPE_TV,
+    SourceMediaInfo,
+    normalize_media_type,
+    normalize_source,
+)
+from .state import HistoryStore
+
+_VALID_TARGETS = {SOURCE_DOUBAN, SOURCE_TMDB}
+
+
+def _attr(obj: Any, name: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def _has_remote_identity(media: Any) -> bool:
+    if media is None:
+        return False
+    source = _attr(media, "media_source")
+    media_id = _attr(media, "media_id")
+    if source is None or media_id is None:
+        return False
+    return bool(str(source).strip() and str(media_id).strip() not in {"", "0"})
+
+
+def _is_music_request(mtype: Any, meta: Any) -> bool:
+    music_type = getattr(MediaType, "MUSIC", None)
+    if music_type is not None and mtype == music_type:
+        return True
+    if getattr(meta, "music_type", None):
+        return True
+    if music_type is not None and getattr(meta, "type", None) == music_type:
+        return True
+    return type(meta).__name__ == "MetaMusic"
+
+
+def _type_enum(agent_type: str) -> Any:
+    if agent_type == TYPE_MOVIE:
+        return getattr(MediaType, "MOVIE", None)
+    if agent_type == TYPE_TV:
+        return getattr(MediaType, "TV", None)
+    return None
+
+
+class AgentRecognize(_PluginBase):
+    """基于模型双源判定的 MoviePilot 识别增强插件。"""
+
+    plugin_name = "AI 双源识别"
+    plugin_desc = (
+        "使用按顺序启用的 OpenAI 兼容模型同时给出豆瓣与 TMDB 的 mediainfo "
+        "及同一影视判断，再按当前原生识别源的精确 ID 调用 MoviePilot 识别。"
+    )
+    plugin_icon = "AgentRecognize.png"
+    plugin_version = "1.0.0"
+    plugin_author = "AgentRecognize"
+    plugin_config_prefix = "agentrecognize_"
+    plugin_order = 10
+    auth_level = 1
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._config = PluginConfig()
+        self._engine: Optional[RecognitionEngine] = None
+        self._history: Optional[HistoryStore] = None
+        self._running = False
+
+    def init_plugin(self, config: Optional[dict[str, Any]] = None) -> None:
+        """解析配置并重建本次运行所需对象；可被宿主重复调用。"""
+        self._config = PluginConfig.from_dict(config or {})
+        self._running = bool(self._config.enabled)
+        if self._config.enabled and not self._config.is_ready():
+            problems = "；".join(self._config.validation_messages()) or "没有启用的完整模型"
+            logger.warning(f"AgentRecognize 已启用但配置不完整，将不接管识别：{problems}")
+
+        self._history = HistoryStore(self, logger=logger)
+        self._engine = RecognitionEngine(
+            self._config,
+            OpenAICompatibleClient(timeout=30.0),
+            logger=logger,
+            record_sink=self._history.append,
+        )
+
+    def get_state(self) -> bool:
+        """返回插件总开关当前是否处于启用状态。"""
+        return bool(self._running and self._config.enabled)
+
+    def stop_service(self) -> None:
+        """插件停用时停止接管入口，保留配置与最近记录。"""
+        self._running = False
+
+    def get_module(self) -> dict[str, Any]:
+        """只在启用且至少有一个完整启用模型时注册识别模块。"""
+        if not self.get_state() or not self._config.is_ready():
+            return {}
+        return {
+            "recognize_media": self.recognize_media,
+            "async_recognize_media": self.async_recognize_media,
+        }
+
+    def _precheck(
+        self,
+        meta: Any,
+        mtype: Any,
+        media_source: Any,
+        media_id: Any,
+    ) -> Optional[str]:
+        """判断本插件是否应接管；返回规范化目标来源或 None。"""
+        if is_bypassed():
+            return None
+        if not self.get_state() or not self._config.is_ready() or self._engine is None:
+            return None
+        if meta is None or _is_music_request(mtype, meta):
+            return None
+        if media_id is not None:
+            return None
+        if _has_remote_identity(meta):
+            return None
+        target = normalize_source(media_source)
+        if target not in _VALID_TARGETS:
+            return None
+        return target
+
+    def recognize_media(
+        self,
+        meta: Optional[MetaBase] = None,
+        mtype: Optional[MediaType] = None,
+        media_source: Optional[MediaSource] = None,
+        media_id: Optional[str] = None,
+        episode_group: Optional[str] = None,
+        cache: bool = True,
+        **kwargs: Any,
+    ) -> Optional[MediaInfo]:
+        """同步模块入口；内部统一运行异步核心。"""
+        if self._precheck(meta, mtype, media_source, media_id) is None:
+            return None
+        try:
+            return run_coroutine_sync(
+                self._recognize_async(
+                    meta=meta,
+                    mtype=mtype,
+                    media_source=media_source,
+                    media_id=media_id,
+                    episode_group=episode_group,
+                    cache=cache,
+                )
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"AgentRecognize 同步识别入口异常：{exc}")
+            return None
+
+    async def async_recognize_media(
+        self,
+        meta: Optional[MetaBase] = None,
+        mtype: Optional[MediaType] = None,
+        media_source: Optional[MediaSource] = None,
+        media_id: Optional[str] = None,
+        episode_group: Optional[str] = None,
+        cache: bool = True,
+        **kwargs: Any,
+    ) -> Optional[MediaInfo]:
+        """异步模块入口。"""
+        if self._precheck(meta, mtype, media_source, media_id) is None:
+            return None
+        try:
+            return await self._recognize_async(
+                meta=meta,
+                mtype=mtype,
+                media_source=media_source,
+                media_id=media_id,
+                episode_group=episode_group,
+                cache=cache,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"AgentRecognize 异步识别入口异常：{exc}")
+            return None
+
+    async def _recognize_async(
+        self,
+        *,
+        meta: Any,
+        mtype: Any,
+        media_source: Any,
+        media_id: Any,
+        episode_group: Optional[str],
+        cache: bool,
+    ) -> Optional[MediaInfo]:
+        target = normalize_source(media_source)
+        if target not in _VALID_TARGETS or self._engine is None:
+            return None
+
+        # MP 失败补充模式：先用旁路探测一次 MP 原生模块链。
+        if self._config.mode == "mp_fallback":
+            native = await self._probe_native(
+                meta=meta,
+                mtype=mtype,
+                media_source=media_source,
+                media_id=media_id,
+                episode_group=episode_group,
+                cache=cache,
+            )
+            if _has_remote_identity(native):
+                return native
+
+        async def mp_runner(recognition: Any, primary: SourceMediaInfo) -> Any:
+            return await self._mp_recognize_once(
+                meta=meta,
+                target=target,
+                primary=primary,
+                episode_group=episode_group,
+            )
+
+        outcome: RecognitionOutcome = await self._engine.identify(
+            meta=meta,
+            mtype=mtype,
+            media_source=target,
+            mp_runner=mp_runner,
+        )
+
+        if not outcome.success or outcome.mediainfo is None:
+            return None
+
+        # 只有 MP 精确识别成功后才回填原 meta 的类型/季集。
+        self._apply_meta_fields(meta, outcome.primary)
+        return outcome.mediainfo
+
+    async def _probe_native(
+        self,
+        *,
+        meta: Any,
+        mtype: Any,
+        media_source: Any,
+        media_id: Any,
+        episode_group: Optional[str],
+        cache: bool,
+    ) -> Optional[MediaInfo]:
+        """通过旁路调用 MP 原生模块链（不触发本插件，不提前做外层收尾）。"""
+        kwargs: dict[str, Any] = {
+            "meta": meta,
+            "mtype": mtype,
+            "media_source": media_source,
+            "media_id": media_id,
+            "episode_group": episode_group,
+            "cache": cache,
+        }
+        with bypass_guard():
+            return await self.chain.async_run_module("async_recognize_media", **kwargs)
+
+    async def _mp_recognize_once(
+        self,
+        *,
+        meta: Any,
+        target: str,
+        primary: SourceMediaInfo,
+        episode_group: Optional[str],
+    ) -> Optional[MediaInfo]:
+        """模型阶段成功后，只按当前原生识别源调用 MP 一次。"""
+        type_enum = _type_enum(primary.type)
+        if type_enum is None:
+            return None
+        meta_copy = copy.deepcopy(meta)
+        try:
+            meta_copy.type = type_enum
+            self._apply_tv_fields(meta_copy, primary)
+        except Exception as exc:  # noqa: BLE001 - 元数据对象字段异常不应导致崩溃
+            logger.warning(f"AgentRecognize 准备精确识别 meta 失败：{exc}")
+            return None
+
+        source_enum = MediaSource.Douban if target == SOURCE_DOUBAN else MediaSource.TMDB
+        logger.info(
+            f"AgentRecognize 按 {target} 精确 ID 调用 MP：{primary.media_id} "
+            f"({primary.type})"
+        )
+        with bypass_guard():
+            result = await self.chain.async_run_module(
+                "async_recognize_media",
+                meta=meta_copy,
+                mtype=type_enum,
+                media_source=source_enum,
+                media_id=primary.media_id,
+                episode_group=episode_group,
+                cache=True,
+            )
+        if result is None:
+            return None
+        if not self._mp_result_matches(result, target=target, primary=primary):
+            logger.warning(
+                f"AgentRecognize 收到与请求不匹配的 MP 识别结果："
+                f"{getattr(result, 'media_source', None)}:{getattr(result, 'media_id', None)}"
+            )
+            return None
+
+        localized = copy.deepcopy(result)
+        self._apply_language(localized, primary)
+        return localized
+
+    @staticmethod
+    def _mp_result_matches(result: Any, *, target: str, primary: SourceMediaInfo) -> bool:
+        result_source = normalize_source(_attr(result, "media_source"))
+        result_type = normalize_media_type(_attr(result, "type"))
+        result_id = str(_attr(result, "media_id", "") or "").strip()
+        result_title = str(_attr(result, "title", "") or "").strip()
+        return bool(
+            result_source == target
+            and result_type == primary.type
+            and result_id == primary.media_id
+            and result_title
+        )
+
+    @staticmethod
+    def _apply_tv_fields(meta: Any, primary: SourceMediaInfo) -> None:
+        """把主来源候选的电视剧季集写进 meta（不处理电影）。"""
+        if primary.type != TYPE_TV:
+            return
+        if primary.season is not None:
+            try:
+                meta.begin_season = int(primary.season)
+            except Exception:
+                pass
+        if primary.episode_start is None:
+            return
+        start = int(primary.episode_start)
+        end = int(primary.episode_end if primary.episode_end is not None else start)
+        if end < start:
+            end = start
+        setter = getattr(meta, "set_episode_list", None)
+        if callable(setter):
+            try:
+                setter(list(range(start, end + 1)))
+                return
+            except Exception:
+                pass
+        try:
+            meta.begin_episode = start
+            meta.end_episode = end if end != start else None
+            meta.total_episode = max(1, end - start + 1)
+        except Exception:
+            pass
+
+    @classmethod
+    def _apply_meta_fields(cls, meta: Any, primary: Optional[SourceMediaInfo]) -> None:
+        if primary is None:
+            return
+        type_enum = _type_enum(primary.type)
+        if type_enum is not None:
+            try:
+                meta.type = type_enum
+            except Exception:
+                pass
+        cls._apply_tv_fields(meta, primary)
+
+    @staticmethod
+    def _apply_language(mediainfo: Any, primary: SourceMediaInfo) -> None:
+        """用主来源候选的目标语言文本覆盖 MP 返回的展示标题和简介。"""
+        localized = (primary.title or "").strip()
+        if localized:
+            try:
+                mediainfo.title = localized
+            except Exception:
+                pass
+        overview = (primary.overview or "").strip()
+        if overview:
+            try:
+                mediainfo.overview = overview
+            except Exception:
+                pass
+        if primary.type == TYPE_TV and primary.season is not None:
+            try:
+                mediainfo.season = int(primary.season)
+            except Exception:
+                pass
+
+    @staticmethod
+    def get_command() -> list[dict[str, Any]]:
+        """当前不注册远程命令。"""
+        return []
+
+    @staticmethod
+    def get_render_mode() -> tuple[str, str]:
+        """声明使用 Vue 联邦配置页/状态页。"""
+        return "vue", "dist/assets"
+
+    def get_form(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Vue 模式返回空表单结构及默认配置。"""
+        if self._config is None:
+            return [], default_config_dict()
+        return [], self._config.to_dict()
+
+    @staticmethod
+    def get_page() -> list[dict[str, Any]]:
+        """Vue 模式详情页由 Page 联邦组件提供。"""
+        return []
+
+    def get_api(self) -> list[dict[str, Any]]:
+        """注册只读的最近识别记录接口。"""
+        return [
+            {
+                "path": "/history",
+                "endpoint": self.api_history,
+                "methods": ["GET"],
+                "auth": "bear",
+                "summary": "查询最近识别记录",
+            }
+        ]
+
+    def api_history(self) -> dict[str, Any]:
+        """返回最近 50 条尝试摘要，不包含密钥或完整提示词。"""
+        if self._history is None:
+            return {"items": [], "stats": {"attempts": 0, "success": 0, "model_failed": 0, "mp_failed": 0}, "total": 0}
+        return self._history.snapshot()

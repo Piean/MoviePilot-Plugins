@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Frontend development dependencies (dist/ is kept as a build artifact)
+node_modules/
+.npm/
+.pnpm-store/
+
+# OS
+.DS_Store

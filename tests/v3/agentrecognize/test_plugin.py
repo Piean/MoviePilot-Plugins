@@ -1,0 +1,536 @@
+"""插件入口、模块路径、重入旁路与 MP 精确调用的契约测试（用最小宿主桩）。"""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import importlib.util
+import json
+import sys
+import types
+from enum import Enum
+from types import SimpleNamespace
+
+from support import PLUGIN_DIR
+
+
+class _StubMediaType(Enum):
+    MOVIE = "电影"
+    TV = "电视剧"
+    MUSIC = "音乐"
+    UNKNOWN = "未知"
+
+
+class _StubMediaSource(str, Enum):
+    Douban = "douban"
+    TMDB = "themoviedb"
+    IMDb = "imdb"
+
+    def __str__(self):
+        return self.value
+
+
+class _StubPluginBase:
+    def __init__(self):
+        self._data = {}
+
+    def get_data(self, key):
+        return self._data.get(key)
+
+    def save_data(self, key, value):
+        self._data[key] = value
+
+    def update_config(self, *args, **kwargs):
+        return True
+
+
+class _StubMediaInfo:
+    pass
+
+
+class _StubMetaBase:
+    pass
+
+
+class _StubLogger:
+    def __init__(self):
+        self.messages = []
+
+    def info(self, message):
+        self.messages.append(("info", str(message)))
+
+    def warning(self, message):
+        self.messages.append(("warning", str(message)))
+
+    def error(self, message):
+        self.messages.append(("error", str(message)))
+
+    def debug(self, message):
+        self.messages.append(("debug", str(message)))
+
+
+def _install_stubs():
+    app = types.ModuleType("app")
+    app.__path__ = []
+    schemas = types.ModuleType("app.schemas")
+    schemas.__path__ = []
+    schema_types = types.ModuleType("app.schemas.types")
+    schema_types.MediaType = _StubMediaType
+    schema_types.MediaSource = _StubMediaSource
+    sdk = types.ModuleType("app.sdk")
+    sdk.__path__ = []
+    sdk_plugin = types.ModuleType("app.sdk.plugin")
+    sdk_plugin._PluginBase = _StubPluginBase
+    sdk_media = types.ModuleType("app.sdk.media")
+    sdk_media.MediaInfo = _StubMediaInfo
+    sdk_media.MetaBase = _StubMetaBase
+    sdk_logging = types.ModuleType("app.sdk.logging")
+    sdk_logging.logger = _StubLogger()
+    plugins = types.ModuleType("app.plugins")
+    plugins.__path__ = []
+    plugins._PluginBase = _StubPluginBase
+    for name, module in {
+        "app": app,
+        "app.schemas": schemas,
+        "app.schemas.types": schema_types,
+        "app.sdk": sdk,
+        "app.sdk.plugin": sdk_plugin,
+        "app.sdk.media": sdk_media,
+        "app.sdk.logging": sdk_logging,
+        "app.plugins": plugins,
+    }.items():
+        sys.modules[name] = module
+    app.schemas = schemas
+    app.sdk = sdk
+    app.plugins = plugins
+    schemas.types = schema_types
+    sdk.plugin = sdk_plugin
+    sdk.media = sdk_media
+    sdk.logging = sdk_logging
+    return sdk_plugin
+
+
+def _load_plugin(module_name="agent_plugin_under_test"):
+    spec = importlib.util.spec_from_file_location(
+        module_name,
+        PLUGIN_DIR / "__init__.py",
+        submodule_search_locations=[str(PLUGIN_DIR)],
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _payload(title="模型标题", overview="模型简介"):
+    return {
+        "same_media": True,
+        "comparison": "same",
+        "douban": {
+            "media_source": "douban",
+            "media_id": "1292052",
+            "type": "movie",
+            "title": title,
+            "original_title": "The Shawshank Redemption",
+            "year": "1994",
+            "overview": overview,
+        },
+        "tmdb": {
+            "media_source": "themoviedb",
+            "media_id": "278",
+            "type": "movie",
+            "title": title,
+            "original_title": "The Shawshank Redemption",
+            "year": "1994",
+            "overview": overview,
+        },
+    }
+
+
+class _FakeClient:
+    def __init__(self, contents):
+        self.contents = list(contents)
+        self.calls = []
+
+    def build_request_messages(self, payload, language):
+        return [{"role": "user", "content": json.dumps(payload)}]
+
+    async def complete_json(self, profile, messages):
+        from agent_plugin_under_test.llm import ChatCompletion
+
+        self.calls.append(profile.model)
+        if not self.contents:
+            raise RuntimeError("no fake content left")
+        content = self.contents.pop(0)
+        if isinstance(content, BaseException):
+            raise content
+        return ChatCompletion(
+            content=content if isinstance(content, str) else json.dumps(content, ensure_ascii=False),
+            usage={"total_tokens": 10},
+        )
+
+
+class _FakeChain:
+    def __init__(self, native_results=None, exact_results=None):
+        self.native_results = list(native_results or [])
+        self.exact_results = list(exact_results or [])
+        self.calls = []
+
+    async def async_run_module(self, method, **kwargs):
+        runtime = importlib.import_module("agent_plugin_under_test.runtime")
+        self.calls.append(
+            {
+                "method": method,
+                "kwargs": kwargs,
+                "bypassed": runtime.is_bypassed(),
+                "call_id": len(self.calls),
+            }
+        )
+        if kwargs.get("media_id") is None:
+            return self.native_results.pop(0) if self.native_results else None
+        return self.exact_results.pop(0) if self.exact_results else None
+
+
+def _native_result():
+    return SimpleNamespace(
+        media_source=_StubMediaSource.Douban,
+        media_id="native-9",
+        type=_StubMediaType.MOVIE,
+        title="原生标题",
+        overview="原生简介",
+        season=None,
+    )
+
+
+def _exact_result():
+    return SimpleNamespace(
+        media_source=_StubMediaSource.Douban,
+        media_id="1292052",
+        type=_StubMediaType.MOVIE,
+        title="MP 原标题",
+        overview="MP 原简介",
+        season=None,
+        imdb_id="tt0111161",
+    )
+
+
+def _meta():
+    return SimpleNamespace(
+        org_string="The.Shawshank.Redemption.1994.mkv",
+        title="The.Shawshank.Redemption",
+        subtitle=None,
+        cn_name=None,
+        en_name="The Shawshank Redemption",
+        original_name=None,
+        year="1994",
+        type=_StubMediaType.MOVIE,
+        begin_season=None,
+        end_season=None,
+        total_season=0,
+        begin_episode=None,
+        end_episode=None,
+        total_episode=0,
+        isfile=True,
+    )
+
+
+def _make_plugin(monkeypatchless_config=None):
+    _install_stubs()
+    module = _load_plugin()
+    plugin = module.AgentRecognize()
+    cfg = {
+        "enabled": True,
+        "mode": "mp_fallback",
+        "language": "zh",
+        "retry_count": 0,
+        "models": [
+            {
+                "name": "测试模型",
+                "enabled": True,
+                "base_url": "https://provider.test/v1",
+                "api_key": "secret",
+                "model": "demo-model",
+            }
+        ],
+    }
+    if monkeypatchless_config:
+        cfg.update(monkeypatchless_config)
+    plugin.init_plugin(cfg)
+    return module, plugin
+
+
+def test_plugin_imports_and_module_surface():
+    module, plugin = _make_plugin()
+    assert plugin.get_state() is True
+    assert plugin.get_render_mode() == ("vue", "dist/assets")
+    modules = plugin.get_module()
+    assert set(modules) == {"recognize_media", "async_recognize_media"}
+    assert callable(modules["recognize_media"]) and callable(modules["async_recognize_media"])
+    config = plugin.get_form()[1]
+    assert config["language"] == "zh" and config["retry_count"] == 0
+    assert config["models"][0]["enabled"] is True
+    assert plugin.get_page() == []
+    assert plugin.get_command() == []
+
+    disabled_module, disabled = _make_plugin({"enabled": False})
+    assert disabled.get_state() is False
+    assert disabled.get_module() == {}
+    # 没有启用完整模型时 get_state 仍可反映总开关，但模块入口为空
+    invalid_module, invalid = _make_plugin({"models": []})
+    assert invalid.get_state() is True
+    assert invalid.get_module() == {}
+
+
+def test_plugin_bypass_and_explicit_identity_do_not_enter_engine():
+    module, plugin = _make_plugin()
+    plugin.chain = _FakeChain()
+    runtime = importlib.import_module("agent_plugin_under_test.runtime")
+
+    class _MustNotRun:
+        async def identify(self, **kwargs):
+            raise AssertionError("engine should not run")
+
+    plugin._engine = _MustNotRun()
+    meta = _meta()
+    # 显式 media_id：放行
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=meta,
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+            media_id="123",
+        )
+    )
+    assert result is None and not plugin.chain.calls
+    # 旁路令牌：立即返回
+    with runtime.bypass_guard():
+        result = asyncio.run(
+            plugin.async_recognize_media(
+                meta=meta,
+                mtype=_StubMediaType.MOVIE,
+                media_source=_StubMediaSource.Douban,
+            )
+        )
+    assert result is None and not plugin.chain.calls
+    # 音乐、非支持来源：放行
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=meta,
+            mtype=_StubMediaType.MUSIC,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result is None and not plugin.chain.calls
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=meta,
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.IMDb,
+        )
+    )
+    assert result is None and not plugin.chain.calls
+
+
+def test_mp_fallback_native_success_skips_all_models():
+    module, plugin = _make_plugin({"mode": "mp_fallback"})
+    plugin.chain = _FakeChain(native_results=[_native_result()])
+
+    class _MustNotRun:
+        def __init__(self):
+            self.calls = 0
+
+        async def identify(self, **kwargs):
+            self.calls += 1
+            raise AssertionError("engine must not run when native succeeds")
+
+    must_not_run = _MustNotRun()
+    plugin._engine = must_not_run
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result.media_id == "native-9"
+    assert must_not_run.calls == 0
+    assert len(plugin.chain.calls) == 1
+    assert plugin.chain.calls[0]["bypassed"] is True
+    assert plugin.chain.calls[0]["kwargs"]["media_id"] is None
+
+
+def test_mp_fallback_model_success_calls_exact_id_once_and_applies_language():
+    module, plugin = _make_plugin({"mode": "mp_fallback", "language": "zh"})
+    runtime = importlib.import_module("agent_plugin_under_test.runtime")
+    exact_obj = _exact_result()
+    plugin.chain = _FakeChain(native_results=[None], exact_results=[exact_obj])
+    client = _FakeClient([_payload("模型中文标题", "模型中文简介")])
+    engine_module = importlib.import_module("agent_plugin_under_test.recognizer")
+    plugin._engine = engine_module.RecognitionEngine(
+        plugin._config, client, logger=None, sleep=lambda _: asyncio.sleep(0)
+    )
+    meta = _meta()
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=meta,
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result.media_id == "1292052"
+    assert result.title == "模型中文标题"
+    assert result.overview == "模型中文简介"
+    # 结果对象是 MP 结果的副本，不污染 MP 返回对象
+    assert result is not exact_obj
+    assert exact_obj.title == "MP 原标题" and exact_obj.overview == "MP 原简介"
+    # 调用链：先 native 探测（无 media_id），再一次精确识别
+    assert [call["kwargs"].get("media_id") for call in plugin.chain.calls] == [None, "1292052"]
+    exact_kwargs = plugin.chain.calls[1]["kwargs"]
+    assert exact_kwargs["media_source"] is _StubMediaSource.Douban
+    assert exact_kwargs["mtype"] is _StubMediaType.MOVIE
+    assert exact_kwargs["cache"] is True
+    assert plugin.chain.calls[1]["bypassed"] is True
+    assert runtime.is_bypassed() is False
+    # 原 meta 在成功后写回类型（模型 type）
+    assert meta.type is _StubMediaType.MOVIE
+    assert client.calls == ["demo-model"]
+
+
+def test_ai_first_success_only_calls_exact_mp_and_model_failure_returns_none():
+    module, plugin = _make_plugin({"mode": "ai_first", "retry_count": 0})
+    plugin.chain = _FakeChain(exact_results=[_exact_result()])
+    client = _FakeClient([_payload()])
+    engine_module = importlib.import_module("agent_plugin_under_test.recognizer")
+    plugin._engine = engine_module.RecognitionEngine(
+        plugin._config, client, logger=None, sleep=lambda _: asyncio.sleep(0)
+    )
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result.media_id == "1292052"
+    assert len(plugin.chain.calls) == 1
+    assert plugin.chain.calls[0]["kwargs"]["media_id"] == "1292052"
+
+    module2, plugin2 = _make_plugin({"mode": "ai_first", "retry_count": 0})
+    plugin2.chain = _FakeChain()
+    bad = _payload()
+    bad["same_media"] = False
+    client2 = _FakeClient([bad])
+    plugin2._engine = engine_module.RecognitionEngine(
+        plugin2._config, client2, logger=None, sleep=lambda _: asyncio.sleep(0)
+    )
+    result = asyncio.run(
+        plugin2.async_recognize_media(
+            meta=_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result is None
+    assert not plugin2.chain.calls  # 不主动调用 MP；交给宿主自己的规则
+
+
+def test_mp_exact_failure_does_not_retry_or_switch_models():
+    module, plugin = _make_plugin(
+        {
+            "mode": "mp_fallback",
+            "retry_count": 2,
+            "models": [
+                {"name": "A", "enabled": True, "base_url": "https://a.test/v1", "model": "ma"},
+                {"name": "C", "enabled": True, "base_url": "https://c.test/v1", "model": "mc"},
+            ],
+        }
+    )
+    plugin.chain = _FakeChain(native_results=[None], exact_results=[None])
+    client = _FakeClient([_payload(), _payload()])
+    engine_module = importlib.import_module("agent_plugin_under_test.recognizer")
+    plugin._engine = engine_module.RecognitionEngine(
+        plugin._config,
+        client,
+        logger=None,
+        record_sink=plugin._history.append,
+        sleep=lambda _: asyncio.sleep(0),
+    )
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result is None
+    assert client.calls == ["ma"]  # MP 失败后不再调用模型 A/C
+    assert [c["kwargs"].get("media_id") for c in plugin.chain.calls] == [None, "1292052"]
+    assert plugin._history.snapshot()["items"][0]["status"] == "mp_failed"
+
+
+def test_tv_candidate_fields_are_passed_to_mp_and_written_after_success():
+    module, plugin = _make_plugin({"mode": "ai_first"})
+    schemas = importlib.import_module("agent_plugin_under_test.schemas")
+    primary = schemas.SourceMediaInfo(
+        media_source="douban",
+        media_id="26647087",
+        type="tv",
+        title="三体",
+        season=1,
+        episode_start=5,
+        episode_end=6,
+        overview="模型简介",
+    )
+    meta = _meta()
+    meta.type = _StubMediaType.UNKNOWN
+    meta.begin_season = None
+    meta.begin_episode = None
+    meta.end_episode = None
+    meta.total_episode = 0
+    result = SimpleNamespace(
+        media_source=_StubMediaSource.Douban,
+        media_id="26647087",
+        type=_StubMediaType.TV,
+        title="MP 标题",
+        overview="MP 简介",
+        season=None,
+    )
+    plugin.chain = _FakeChain(exact_results=[result])
+    returned = asyncio.run(
+        plugin._mp_recognize_once(
+            meta=meta,
+            target="douban",
+            primary=primary,
+            episode_group=None,
+        )
+    )
+    assert returned is not None and returned.title == "三体"
+    assert returned.season == 1
+    copied_meta = plugin.chain.calls[0]["kwargs"]["meta"]
+    assert copied_meta is not meta
+    assert copied_meta.begin_season == 1
+    assert copied_meta.begin_episode == 5 and copied_meta.end_episode == 6
+    # _mp_recognize_once 不写原 meta；成功后的写回由 _apply_meta_fields 完成
+    assert meta.begin_season is None
+
+    plugin._apply_meta_fields(meta, primary)
+    assert meta.type is _StubMediaType.TV
+    assert meta.begin_season == 1 and meta.begin_episode == 5
+    assert meta.end_episode == 6 and meta.total_episode == 2
+
+
+def test_plugin_300_import_fallback_to_app_plugins():
+    _install_stubs()
+    app_sdk = sys.modules["app.sdk"]
+    original_sdk_plugin = sys.modules["app.sdk.plugin"]
+    original_attr = getattr(app_sdk, "plugin", None)
+    try:
+        sys.modules["app.sdk.plugin"] = None  # 使 from app.sdk.plugin import 失败
+        if hasattr(app_sdk, "plugin"):
+            delattr(app_sdk, "plugin")
+        module = _load_plugin("agent_plugin_300_fallback")
+        assert module._PluginBase is _StubPluginBase
+    finally:
+        sys.modules["app.sdk.plugin"] = original_sdk_plugin
+        if original_attr is not None:
+            app_sdk.plugin = original_attr
