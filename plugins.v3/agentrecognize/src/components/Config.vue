@@ -128,6 +128,7 @@ const config = reactive({
       ? 'mp_title_mismatch'
       : 'mp_fallback',
   language: props.initialConfig?.language === 'en' ? 'en' : 'zh',
+  only_file_meta: props.initialConfig?.only_file_meta !== false,
   retry_count: safeRetry(props.initialConfig?.retry_count),
   models: initialModels(),
 })
@@ -316,6 +317,7 @@ function save() {
     enabled: Boolean(config.enabled),
     mode: config.mode,
     language: config.language,
+    only_file_meta: Boolean(config.only_file_meta),
     retry_count: safeRetry(config.retry_count),
     models: config.models.map(item => {
       const provider = providerOption(item.provider)
@@ -400,6 +402,13 @@ onBeforeUnmount(() => {
     </div>
 
     <VSwitch v-model="config.enabled" color="primary" label="启用插件" />
+    <VSwitch
+      v-model="config.only_file_meta"
+      color="primary"
+      label="仅处理文件识别（跳过种子 / RSS / 订阅匹配）"
+      density="compact"
+      hide-details="auto"
+    />
     <VRow class="mt-2">
       <VCol cols="12" md="6">
         <VSelect

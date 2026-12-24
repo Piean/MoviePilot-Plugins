@@ -113,7 +113,7 @@ class AgentRecognize(_PluginBase):
     plugin_name = "AI智能识别"
     plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "1.0.7"
+    plugin_version = "1.0.8"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10
@@ -172,6 +172,10 @@ class AgentRecognize(_PluginBase):
         if not self.get_state() or not self._config.is_ready() or self._engine is None:
             return None
         if meta is None or _is_music_request(mtype, meta):
+            return None
+        if self._config.only_file_meta and not bool(_attr(meta, "isfile", False)):
+            # 种子/RSS/订阅匹配等后台流程使用 MetaInfo(isfile=False)，
+            # 默认不接管，避免非媒体库资源触发模型调用。
             return None
         if media_id is not None:
             return None

@@ -234,6 +234,12 @@ def _meta():
     )
 
 
+def _torrent_meta():
+    meta = _meta()
+    meta.isfile = False
+    return meta
+
+
 def _make_plugin(monkeypatchless_config=None):
     _install_stubs()
     module = _load_plugin()
@@ -329,6 +335,49 @@ def test_plugin_bypass_and_explicit_identity_do_not_enter_engine():
         )
     )
     assert result is None and not plugin.chain.calls
+
+
+def test_only_file_meta_skips_torrent_background_recognition():
+    module, plugin = _make_plugin({"mode": "ai_first"})
+    plugin.chain = _FakeChain()
+
+    class _MustNotRun:
+        async def identify(self, **kwargs):
+            raise AssertionError("engine should not run for torrent meta")
+
+    plugin._engine = _MustNotRun()
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=_torrent_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.TMDB,
+        )
+    )
+    assert result is None
+    assert not plugin.chain.calls
+
+    # 关闭该开关后，种子标题也能进入插件逻辑
+    module2, plugin2 = _make_plugin({"mode": "ai_first", "only_file_meta": False})
+    engine_module = importlib.import_module("agent_plugin_under_test.recognizer")
+    bad = _payload()
+    bad["same_media"] = False
+    client2 = _FakeClient([bad])
+    plugin2._engine = engine_module.RecognitionEngine(
+        plugin2._config,
+        client2,
+        logger=None,
+        record_sink=plugin2._history.append,
+        sleep=lambda _: asyncio.sleep(0),
+    )
+    result = asyncio.run(
+        plugin2.async_recognize_media(
+            meta=_torrent_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.TMDB,
+        )
+    )
+    assert result is None
+    assert client2.calls == ["demo-model"]
 
 
 def test_mp_fallback_native_success_skips_all_models():

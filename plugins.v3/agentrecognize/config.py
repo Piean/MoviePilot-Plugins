@@ -154,6 +154,7 @@ class PluginConfig:
     enabled: bool = False
     mode: str = DEFAULT_MODE
     language: str = DEFAULT_LANGUAGE
+    only_file_meta: bool = True
     retry_count: int = 0
     models: list[ModelProfile] = field(default_factory=list)
 
@@ -179,6 +180,7 @@ class PluginConfig:
             enabled=_as_bool(raw.get("enabled"), default=False),
             mode=mode,
             language=language,
+            only_file_meta=_as_bool(raw.get("only_file_meta"), default=True),
             retry_count=retry_count,
             models=models,
         )
@@ -188,6 +190,7 @@ class PluginConfig:
             "enabled": bool(self.enabled),
             "mode": self.mode,
             "language": self.language,
+            "only_file_meta": bool(self.only_file_meta),
             "retry_count": int(self.retry_count),
             "models": [model.to_dict() for model in self.models],
         }

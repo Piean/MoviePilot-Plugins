@@ -24,6 +24,7 @@ MoviePilot V3 插件，声明最低宿主版本 `>=3.0.0`。
   - `mp_fallback`：先探测 MP 原生模块，失败后才走模型层
   - `mp_title_mismatch`（MP识别不符合时优化）：先由 MP 原生识别；仅当 MP 返回的主标题语言与插件 `language` 不符时，才触发 AI 双源识别并用精确 ID 再次调用 MP；AI 未成功时保留 MP 原生结果
 - `language`：`zh` 简体中文 / `en` 英文
+- `only_file_meta`：默认 `true`，仅接管带文件后缀的媒体文件识别（自动整理、手动文件识别、手动整理），跳过种子/RSS/订阅匹配等后台识别；关闭后对所有影视识别生效
 - `retry_count`：全局唯一重试次数，0–5，默认 `0`；每个已启用模型最多尝试 `1 + retry_count` 次
 - `models`：有序模型数组；每项包含 `name`、`enabled`、`base_url`、`api_key`、`model`
   - 只有 `enabled=true` 且配置完整的模型会被调用
