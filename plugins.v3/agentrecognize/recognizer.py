@@ -145,7 +145,8 @@ class RecognitionEngine:
             "info",
             f"===== AgentRecognize 模型请求 | 优先级 {display_index} | {profile.public_label()} "
             f"| 模型 {profile.model} | 第 {attempt}/{attempts_per_model} 次 | "
-            f"语言 {language} | 原生源 {target} | 超时 {profile.timeout_seconds}s =====\n"
+            f"语言 {language} | 原生源 {target} | 提供商 {profile.provider} | "
+            f"联网搜索 {profile.web_search} | 超时 {profile.timeout_seconds}s =====\n"
             + _format_messages_for_log(messages)
             + "\n===== 请求结束 =====",
         )

@@ -9,9 +9,12 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
+from .providers import get_provider, resolve_base_url
+
 DEFAULT_MODE = "mp_fallback"
 DEFAULT_LANGUAGE = "zh"
-VALID_MODES = ("ai_first", "mp_fallback")
+MODE_TITLE_MISMATCH = "mp_title_mismatch"
+VALID_MODES = ("ai_first", "mp_fallback", MODE_TITLE_MISMATCH)
 VALID_LANGUAGES = ("zh", "en")
 MAX_MODELS = 20
 MAX_RETRY_COUNT = 5
@@ -90,21 +93,35 @@ class ModelProfile:
 
     name: str = ""
     enabled: bool = True
+    provider: str = "custom"
     base_url: str = ""
     api_key: str = ""
     model: str = ""
+    web_search: bool = False
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
 
     @classmethod
     def from_dict(cls, data: Any) -> "ModelProfile":
         if not isinstance(data, dict):
             return cls(enabled=False)
+        provider = get_provider(data.get("provider")).id
+        preset = get_provider(provider)
+        base_url = resolve_base_url(
+            provider,
+            normalize_base_url(data.get("base_url")),
+        )
         return cls(
             name=_clean_text(data.get("name")),
             enabled=_as_bool(data.get("enabled"), default=True),
-            base_url=normalize_base_url(data.get("base_url")),
+            provider=provider,
+            base_url=base_url,
             api_key=_clean_text(data.get("api_key")),
             model=_clean_text(data.get("model")),
+            web_search=_as_bool(
+                data.get("web_search"),
+                default=bool(preset.web_search_supported),
+            )
+            and bool(preset.web_search_supported),
             timeout_seconds=normalize_timeout_seconds(data.get("timeout_seconds")),
         )
 
@@ -112,9 +129,11 @@ class ModelProfile:
         return {
             "name": self.name,
             "enabled": bool(self.enabled),
+            "provider": self.provider,
             "base_url": self.base_url,
             "api_key": self.api_key,
             "model": self.model,
+            "web_search": bool(self.web_search),
             "timeout_seconds": int(self.timeout_seconds),
         }
 

@@ -19,12 +19,32 @@ MoviePilot V3 插件，声明最低宿主版本 `>=3.0.0`。
 ## 配置
 
 - `enabled`：插件总开关
-- `mode`：`ai_first`（AI 优先，失败回退 MP 原生）或 `mp_fallback`（先探测 MP 原生模块，失败后才走模型层）
+- `mode`：
+  - `ai_first`：AI 优先，失败回退 MP 原生
+  - `mp_fallback`：先探测 MP 原生模块，失败后才走模型层
+  - `mp_title_mismatch`（MP识别不符合时优化）：先由 MP 原生识别；仅当 MP 返回的主标题语言与插件 `language` 不符时，才触发 AI 双源识别并用精确 ID 再次调用 MP；AI 未成功时保留 MP 原生结果
 - `language`：`zh` 简体中文 / `en` 英文
 - `retry_count`：全局唯一重试次数，0–5，默认 `0`；每个已启用模型最多尝试 `1 + retry_count` 次
 - `models`：有序模型数组；每项包含 `name`、`enabled`、`base_url`、`api_key`、`model`
   - 只有 `enabled=true` 且配置完整的模型会被调用
   - 数组顺序即优先级；禁用模型保留当前位置，不影响启用模型相对顺序
+
+### 模型提供商与联网搜索
+
+每个模型选择提供商后自动带入 Base URL 和该提供商的联网搜索参数，可单独开关「联网搜索」：
+
+| 提供商 | Base URL | 联网搜索请求参数 |
+| --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com/v1` | `tools: [{"type":"deepseek_web_search"},{"type":"deepseek_read_url"}]` |
+| 智谱 BigModel | `https://open.bigmodel.cn/api/paas/v4` | `tools: [{"type":"web_search","web_search":{"enable":true,"search_engine":"search_pro","search_result":true,"count":5}}]` |
+| OpenAI | `https://api.openai.com/v1` | `web_search_options: {"search_context_size":"medium"}`（仅搜索模型支持） |
+| 阿里云百炼 / 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `enable_search: true` + `search_options: {"search_strategy":"agent"}` |
+| Kimi / Moonshot | `https://api.moonshot.cn/v1` | `tools: [{"type":"builtin_function","function":{"name":"$web_search"}}]` |
+| 自定义 | 手动填写 | 不附加联网搜索参数 |
+
+开启联网搜索时不再发送 `response_format`，避免 DeepSeek 等服务商返回 400；模型返回仍由提示词约束为 JSON。以 DeepSeek 联网工具为例，需使用支持该工具的模型（如 `deepseek-flash`）。
+
+参考文档：[DeepSeek 联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)、[智谱联网搜索](https://docs.bigmodel.cn/cn/guide/tools/web-search.md)、[OpenAI Web search](https://developers.openai.com/api/docs/guides/tools-web-search)、[阿里云百炼 Web search](https://www.alibabacloud.com/help/en/model-studio/web-search)、[Kimi $web_search](https://platform.kimi.ai/docs/guide/use-web-search)。
 
 ## 行为边界
 

@@ -13,6 +13,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from .config import ModelProfile, is_valid_base_url, normalize_base_url
 from .prompts import build_messages
+from .providers import web_search_extra_params
 
 Transport = Callable[[str, dict[str, str], dict[str, Any], float], Awaitable[tuple[int, dict[str, str], Any]]]
 
@@ -236,13 +237,21 @@ class OpenAICompatibleClient:
         headers: dict[str, str],
         payload: dict[str, Any],
         timeout: float,
+        extra_params: dict[str, Any],
     ) -> tuple[int, dict[str, str], Any, Any]:
-        payload_with_format = dict(payload)
+        base_payload = dict(payload)
+        base_payload.update(extra_params)
+        if extra_params:
+            # 开启联网搜索时各家服务商普遍不允许 response_format；依赖提示词保证 JSON 输出。
+            status, response_headers, body = await self._send(url, headers, base_payload, timeout)
+            return status, response_headers, body, base_payload
+
+        payload_with_format = dict(base_payload)
         payload_with_format["response_format"] = {"type": "json_object"}
         status, response_headers, body = await self._send(url, headers, payload_with_format, timeout)
         if status == 400:
             # 某些 OpenAI 兼容代理不接受 response_format；去掉后重发一次，不计模型重试。
-            status, response_headers, body = await self._send(url, headers, dict(payload), timeout)
+            status, response_headers, body = await self._send(url, headers, base_payload, timeout)
         return status, response_headers, body, payload_with_format
 
     async def complete_json(
@@ -268,6 +277,10 @@ class OpenAICompatibleClient:
             "messages": messages,
             "stream": False,
         }
+        extra_params = web_search_extra_params(
+            getattr(profile, "provider", "custom"),
+            bool(getattr(profile, "web_search", False)),
+        )
         raw_timeout = getattr(profile, "timeout_seconds", None)
         try:
             timeout = float(raw_timeout if raw_timeout is not None else 60)
@@ -278,7 +291,7 @@ class OpenAICompatibleClient:
         try:
             async with self._limiter:
                 status, response_headers, body, _ = await self._post_with_response_format(
-                    url, headers, payload, timeout
+                    url, headers, payload, timeout, extra_params
                 )
         except ModelCallError:
             raise

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 import time
 from typing import Any, Optional
 
@@ -30,6 +31,7 @@ except ImportError:  # 早期 3.x 兼容
         logger = logging.getLogger("AgentRecognize")
 
 from .config import (
+    MODE_TITLE_MISMATCH,
     ModelProfile,
     PluginConfig,
     default_config_dict,
@@ -52,6 +54,8 @@ from .schemas import (
 from .state import HistoryStore
 
 _VALID_TARGETS = {SOURCE_DOUBAN, SOURCE_TMDB}
+_CJK_RE = re.compile(r"[\u3400-\u9fff]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
 
 
 def _attr(obj: Any, name: str, default: Any = None) -> Any:
@@ -81,6 +85,20 @@ def _is_music_request(mtype: Any, meta: Any) -> bool:
     return type(meta).__name__ == "MetaMusic"
 
 
+def _title_matches_language(title: Any, language: str) -> bool:
+    """判断 MP 主标题语言是否与插件配置语言一致。"""
+    text = str(title or "").strip()
+    if not text:
+        return False
+    has_cjk = bool(_CJK_RE.search(text))
+    has_latin = bool(_LATIN_RE.search(text))
+    if language == "zh":
+        return has_cjk
+    if language == "en":
+        return has_latin and not has_cjk
+    return True
+
+
 def _type_enum(agent_type: str) -> Any:
     if agent_type == TYPE_MOVIE:
         return getattr(MediaType, "MOVIE", None)
@@ -95,7 +113,7 @@ class AgentRecognize(_PluginBase):
     plugin_name = "AI智能识别"
     plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "1.0.6"
+    plugin_version = "1.0.7"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10
@@ -236,8 +254,9 @@ class AgentRecognize(_PluginBase):
         if target not in _VALID_TARGETS or self._engine is None:
             return None
 
-        # MP 失败补充模式：先用旁路探测一次 MP 原生模块链。
-        if self._config.mode == "mp_fallback":
+        # MP 先跑模式：先用旁路探测一次 MP 原生模块链。
+        native: Any = None
+        if self._config.mode in {"mp_fallback", MODE_TITLE_MISMATCH}:
             native = await self._probe_native(
                 meta=meta,
                 mtype=mtype,
@@ -247,7 +266,15 @@ class AgentRecognize(_PluginBase):
                 cache=cache,
             )
             if _has_remote_identity(native):
-                return native
+                native_title = _attr(native, "title")
+                if self._config.mode == "mp_fallback":
+                    return native
+                if _title_matches_language(native_title, self._config.language):
+                    return native
+                logger.info(
+                    f"AgentRecognize MP 原生标题语言与配置不符（{self._config.language}），"
+                    f"启动 AI 优化：{native_title}"
+                )
 
         async def mp_runner(recognition: Any, primary: SourceMediaInfo) -> Any:
             return await self._mp_recognize_once(
@@ -265,6 +292,9 @@ class AgentRecognize(_PluginBase):
         )
 
         if not outcome.success or outcome.mediainfo is None:
+            # “MP识别不符合时优化”是优化步骤：AI 未成功时保留 MP 原生结果，不造成回退。
+            if self._config.mode == MODE_TITLE_MISMATCH and _has_remote_identity(native):
+                return native
             return None
 
         # 只有 MP 精确识别成功后才回填原 meta 的类型/季集。
@@ -486,11 +516,18 @@ class AgentRecognize(_PluginBase):
             {
                 "name": name,
                 "enabled": True,
+                "provider": payload.get("provider", "custom"),
                 "base_url": base_url,
                 "api_key": api_key,
                 "model": model,
+                "web_search": payload.get("web_search", False),
                 "timeout_seconds": payload.get("timeout_seconds", 60),
             }
+        )
+        logger.info(
+            f"AgentRecognize 测试模型：provider={profile.provider} "
+            f"base_url={profile.base_url} model={profile.model} "
+            f"web_search={profile.web_search} timeout={profile.timeout_seconds}s"
         )
         started = time.perf_counter()
         try:

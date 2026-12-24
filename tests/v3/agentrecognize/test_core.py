@@ -10,6 +10,7 @@ from support import load_module
 config_mod = load_module("config")
 schemas = load_module("schemas")
 prompts = load_module("prompts")
+providers = load_module("providers")
 llm = load_module("llm")
 recognizer = load_module("recognizer")
 runtime = load_module("runtime")
@@ -242,6 +243,48 @@ def test_llm_client_uses_per_model_timeout():
     )
     asyncio.run(client.complete_json(profile, [{"role": "user", "content": "ping"}]))
     assert transport.calls[0][3] == 12.0
+
+
+def test_provider_presets_and_web_search_params():
+    assert providers.get_provider("deepseek").base_url == "https://api.deepseek.com/v1"
+    assert providers.web_search_extra_params("deepseek", True) == {
+        "tools": [
+            {"type": "deepseek_web_search"},
+            {"type": "deepseek_read_url"},
+        ]
+    }
+    zhipu_tools = providers.web_search_extra_params("zhipu", True)["tools"]
+    assert zhipu_tools[0]["type"] == "web_search"
+    assert zhipu_tools[0]["web_search"]["enable"] is True
+    assert providers.web_search_extra_params("openai", True) == {
+        "web_search_options": {"search_context_size": "medium"}
+    }
+    assert providers.web_search_extra_params("dashscope", True)["enable_search"] is True
+    assert providers.web_search_extra_params("moonshot", True)["tools"][0]["function"]["name"] == "$web_search"
+    assert providers.web_search_extra_params("deepseek", False) == {}
+    assert providers.web_search_extra_params("custom", True) == {}
+
+    profile = config_mod.ModelProfile.from_dict(
+        {"provider": "deepseek", "model": "deepseek-flash", "web_search": True}
+    )
+    assert profile.base_url == "https://api.deepseek.com/v1"
+    assert profile.web_search is True
+    assert profile.to_dict()["provider"] == "deepseek"
+
+
+def test_llm_client_merges_web_search_and_skips_response_format():
+    transport = _Transport([_http_ok({"same_media": True})])
+    client = OpenAICompatibleClient(transport=transport)
+    profile = config_mod.ModelProfile.from_dict(
+        {"provider": "deepseek", "model": "deepseek-flash", "web_search": True}
+    )
+    asyncio.run(client.complete_json(profile, [{"role": "user", "content": "ping"}]))
+    payload = transport.calls[0][2]
+    assert "response_format" not in payload
+    assert payload["tools"] == [
+        {"type": "deepseek_web_search"},
+        {"type": "deepseek_read_url"},
+    ]
 
 
 def test_llm_client_limits_concurrent_requests():

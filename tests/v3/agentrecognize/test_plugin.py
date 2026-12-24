@@ -558,6 +558,8 @@ def test_model_test_api_validates_and_reports_success():
                     "api_key": "secret",
                     "model": "demo-model",
                     "timeout_seconds": 17,
+                    "provider": "deepseek",
+                    "web_search": True,
                 }
             )
         )
@@ -567,12 +569,85 @@ def test_model_test_api_validates_and_reports_success():
     assert result["data"]["usage"]["total_tokens"] == 8
     assert "测试成功" in result["message"]
     assert captured["profile"].model == "demo-model"
-    assert captured["profile"].base_url == "https://provider.test/v1"
+    assert captured["profile"].base_url == "https://api.deepseek.com/v1"
     assert captured["profile"].timeout_seconds == 17
+    assert captured["profile"].provider == "deepseek"
+    assert captured["profile"].web_search is True
+    assert captured["profile"].base_url == "https://api.deepseek.com/v1"
     assert "status" in captured["messages"][0]["content"]
     routes = {item["path"]: item for item in plugin.get_api()}
     assert routes["/test_model"]["methods"] == ["POST"]
     assert routes["/test_model"]["auth"] == "bear"
+
+
+def test_title_mismatch_mode_triggers_ai_only_when_language_differs():
+    module, plugin = _make_plugin({"mode": "mp_title_mismatch", "language": "zh"})
+    engine_module = importlib.import_module("agent_plugin_under_test.recognizer")
+    client = _FakeClient([_payload("模型中文标题", "模型中文简介")])
+    plugin._engine = engine_module.RecognitionEngine(
+        plugin._config,
+        client,
+        logger=None,
+        record_sink=plugin._history.append,
+        sleep=lambda _: asyncio.sleep(0),
+    )
+
+    # 原生已识别且标题是中文 → 不触发 AI
+    zh_native = _exact_result()
+    zh_native.title = "肖申克的救赎"
+    plugin.chain = _FakeChain(native_results=[zh_native], exact_results=[_exact_result()])
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result.title == "肖申克的救赎"
+    assert client.calls == []
+
+    # 原生识别成功但标题是英文 → 触发 AI，并用精确 ID 再次调用 MP
+    en_native = _exact_result()
+    en_native.title = "The Shawshank Redemption"
+    exact = _exact_result()
+    plugin.chain = _FakeChain(native_results=[en_native], exact_results=[exact])
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result.title == "模型中文标题"
+    assert client.calls == ["demo-model"]
+    assert [c["kwargs"].get("media_id") for c in plugin.chain.calls] == [None, "1292052"]
+
+
+def test_title_mismatch_mode_keeps_native_result_when_ai_fails():
+    module, plugin = _make_plugin({"mode": "mp_title_mismatch", "language": "zh"})
+    engine_module = importlib.import_module("agent_plugin_under_test.recognizer")
+    bad = _payload()
+    bad["same_media"] = False
+    client = _FakeClient([bad])
+    plugin._engine = engine_module.RecognitionEngine(
+        plugin._config,
+        client,
+        logger=None,
+        record_sink=plugin._history.append,
+        sleep=lambda _: asyncio.sleep(0),
+    )
+    en_native = _exact_result()
+    en_native.title = "The Shawshank Redemption"
+    plugin.chain = _FakeChain(native_results=[en_native])
+    result = asyncio.run(
+        plugin.async_recognize_media(
+            meta=_meta(),
+            mtype=_StubMediaType.MOVIE,
+            media_source=_StubMediaSource.Douban,
+        )
+    )
+    assert result is en_native
+    assert client.calls == ["demo-model"]
 
 
 def test_plugin_300_import_fallback_to_app_plugins():

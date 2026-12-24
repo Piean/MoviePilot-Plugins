@@ -12,38 +12,72 @@ const emit = defineEmits(['save', 'close'])
 const modeOptions = [
   { title: 'AI 识别优先（失败回退 MP 原生）', value: 'ai_first' },
   { title: 'MP 失败后补充（MP 成功不调用模型）', value: 'mp_fallback' },
+  { title: 'MP识别不符合时优化（仅标题语言不符时触发）', value: 'mp_title_mismatch' },
 ]
 const languageOptions = [
   { title: '中文', value: 'zh' },
   { title: 'English', value: 'en' },
 ]
+const providerOptions = [
+  {
+    title: 'DeepSeek（deepseek.com）',
+    subtitle: 'https://api.deepseek.com/v1',
+    value: 'deepseek',
+    webSearch: true,
+    baseUrl: 'https://api.deepseek.com/v1',
+  },
+  {
+    title: '智谱 BigModel（bigmodel.cn）',
+    subtitle: 'https://open.bigmodel.cn/api/paas/v4',
+    value: 'zhipu',
+    webSearch: true,
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+  },
+  {
+    title: 'OpenAI（api.openai.com）',
+    subtitle: 'https://api.openai.com/v1',
+    value: 'openai',
+    webSearch: true,
+    baseUrl: 'https://api.openai.com/v1',
+  },
+  {
+    title: '阿里云百炼 / 通义千问（dashscope）',
+    subtitle: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    value: 'dashscope',
+    webSearch: true,
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  },
+  {
+    title: 'Kimi / Moonshot（moonshot.cn）',
+    subtitle: 'https://api.moonshot.cn/v1',
+    value: 'moonshot',
+    webSearch: true,
+    baseUrl: 'https://api.moonshot.cn/v1',
+  },
+  {
+    title: '自定义（OpenAI 兼容）',
+    subtitle: '自行填写 Base URL',
+    value: 'custom',
+    webSearch: false,
+    baseUrl: '',
+  },
+]
 
 let sequence = 0
 const nextKey = () => `agentrecognize-model-${Date.now()}-${++sequence}`
 
-function normalizeModel(item) {
-  const value = item && typeof item === 'object' ? item : {}
-  return {
-    _uid: nextKey(),
-    name: typeof value.name === 'string' ? value.name : '',
-    enabled: value.enabled !== false,
-    base_url: typeof value.base_url === 'string' ? value.base_url : '',
-    api_key: typeof value.api_key === 'string' ? value.api_key : '',
-    model: typeof value.model === 'string' ? value.model : '',
-    timeout_seconds: safeTimeout(value.timeout_seconds),
-  }
+function providerOption(value) {
+  return providerOptions.find(item => item.value === value) || providerOptions[providerOptions.length - 1]
 }
 
-function initialModels() {
-  const raw = props.initialConfig?.models
-  if (Array.isArray(raw) && raw.length) return raw.map(normalizeModel)
-  return [normalizeModel({ enabled: true })]
-}
-
-function safeRetry(value) {
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed)) return 0
-  return Math.max(0, Math.min(5, Math.trunc(parsed)))
+function inferProvider(baseUrl) {
+  const url = String(baseUrl || '').toLowerCase()
+  if (url.includes('deepseek.com')) return 'deepseek'
+  if (url.includes('bigmodel.cn')) return 'zhipu'
+  if (url.includes('api.openai.com')) return 'openai'
+  if (url.includes('dashscope.aliyuncs.com')) return 'dashscope'
+  if (url.includes('moonshot.cn') || url.includes('kimi.com')) return 'moonshot'
+  return 'custom'
 }
 
 function safeTimeout(value) {
@@ -53,9 +87,46 @@ function safeTimeout(value) {
   return Math.max(1, Math.min(600, Math.trunc(parsed)))
 }
 
+function normalizeModel(item) {
+  const value = item && typeof item === 'object' ? item : {}
+  const oldBaseUrl = typeof value.base_url === 'string' ? value.base_url.trim() : ''
+  const provider = providerOption(value.provider || inferProvider(oldBaseUrl))
+  return {
+    _uid: nextKey(),
+    name: typeof value.name === 'string' ? value.name : '',
+    enabled: value.enabled !== false,
+    provider: provider.value,
+    base_url: provider.value === 'custom'
+      ? oldBaseUrl
+      : (oldBaseUrl || provider.baseUrl),
+    api_key: typeof value.api_key === 'string' ? value.api_key : '',
+    model: typeof value.model === 'string' ? value.model : '',
+    web_search: value.web_search === undefined
+      ? provider.webSearch
+      : Boolean(value.web_search) && provider.webSearch,
+    timeout_seconds: safeTimeout(value.timeout_seconds),
+  }
+}
+
+function initialModels() {
+  const raw = props.initialConfig?.models
+  if (Array.isArray(raw) && raw.length) return raw.map(normalizeModel)
+  return [normalizeModel({ enabled: true, provider: 'deepseek', web_search: true })]
+}
+
+function safeRetry(value) {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return 0
+  return Math.max(0, Math.min(5, Math.trunc(parsed)))
+}
+
 const config = reactive({
   enabled: Boolean(props.initialConfig?.enabled),
-  mode: props.initialConfig?.mode === 'ai_first' ? 'ai_first' : 'mp_fallback',
+  mode: props.initialConfig?.mode === 'ai_first'
+    ? 'ai_first'
+    : props.initialConfig?.mode === 'mp_title_mismatch'
+      ? 'mp_title_mismatch'
+      : 'mp_fallback',
   language: props.initialConfig?.language === 'en' ? 'en' : 'zh',
   retry_count: safeRetry(props.initialConfig?.retry_count),
   models: initialModels(),
@@ -121,6 +192,17 @@ function onFieldChange(uid, field) {
   clearTestState(uid)
 }
 
+function onProviderChange(uid, providerValue) {
+  const target = config.models.find(item => item._uid === uid)
+  if (!target) return
+  const provider = providerOption(providerValue)
+  target.provider = provider.value
+  target.base_url = provider.value === 'custom' ? '' : provider.baseUrl
+  target.web_search = provider.webSearch
+  onFieldChange(uid, 'provider')
+  onFieldChange(uid, 'base_url')
+}
+
 function pickTestResult(response) {
   let current = response
   for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth += 1) {
@@ -176,7 +258,7 @@ function isValidUrl(value) {
 }
 
 function addModel() {
-  config.models.push(normalizeModel({ enabled: true }))
+  config.models.push(normalizeModel({ enabled: true, provider: 'deepseek', web_search: true }))
 }
 
 function removeModel(index) {
@@ -206,7 +288,9 @@ function validate() {
   config.models.forEach(item => {
     if (!item.enabled) return
     const fieldErrors = {}
-    if (!isValidUrl(item.base_url)) fieldErrors.base_url = '请输入有效的 http(s) Base URL'
+    if (item.provider === 'custom' && !isValidUrl(item.base_url)) {
+      fieldErrors.base_url = '请输入有效的 http(s) Base URL'
+    }
     if (!String(item.model || '').trim()) fieldErrors.model = '请输入模型 ID'
     const timeout = Number(item.timeout_seconds)
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) {
@@ -233,14 +317,21 @@ function save() {
     mode: config.mode,
     language: config.language,
     retry_count: safeRetry(config.retry_count),
-    models: config.models.map(item => ({
-      name: String(item.name || '').trim(),
-      enabled: Boolean(item.enabled),
-      base_url: String(item.base_url || '').trim(),
-      api_key: String(item.api_key || '').trim(),
-      model: String(item.model || '').trim(),
-      timeout_seconds: safeTimeout(item.timeout_seconds),
-    })),
+    models: config.models.map(item => {
+      const provider = providerOption(item.provider)
+      return {
+        name: String(item.name || '').trim(),
+        enabled: Boolean(item.enabled),
+        provider: provider.value,
+        base_url: provider.value === 'custom'
+          ? String(item.base_url || '').trim()
+          : provider.baseUrl,
+        api_key: String(item.api_key || '').trim(),
+        model: String(item.model || '').trim(),
+        web_search: Boolean(item.web_search) && provider.webSearch,
+        timeout_seconds: safeTimeout(item.timeout_seconds),
+      }
+    }),
   })
 }
 
@@ -249,7 +340,9 @@ async function testModel(index) {
   if (!model) return
   const uid = model._uid
   const fieldErrors = {}
-  if (!isValidUrl(model.base_url)) fieldErrors.base_url = '请输入有效的 http(s) Base URL'
+  if (model.provider === 'custom' && !isValidUrl(model.base_url)) {
+    fieldErrors.base_url = '请输入有效的 http(s) Base URL'
+  }
   if (!String(model.model || '').trim()) fieldErrors.model = '请输入模型 ID'
   const timeout = Number(model.timeout_seconds)
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600) {
@@ -262,14 +355,17 @@ async function testModel(index) {
     return
   }
 
+  const provider = providerOption(model.provider)
   clearTestTimer(uid)
   testStates[uid] = { phase: 'loading', message: '' }
   try {
     const response = await props.api.post(`plugin/${props.pluginId}/test_model`, {
       name: model.name,
-      base_url: model.base_url,
+      provider: provider.value,
+      base_url: provider.value === 'custom' ? model.base_url : provider.baseUrl,
       api_key: model.api_key,
       model: model.model,
+      web_search: Boolean(model.web_search) && provider.webSearch,
       timeout_seconds: safeTimeout(model.timeout_seconds),
     })
     const result = pickTestResult(response)
@@ -365,6 +461,16 @@ onBeforeUnmount(() => {
             :error-messages="modelErrors(model._uid).enabled"
             @update:model-value="value => onEnabledChange(model._uid, value)"
           />
+          <VSwitch
+            v-if="providerOption(model.provider).webSearch"
+            v-model="model.web_search"
+            color="secondary"
+            label="联网搜索"
+            density="compact"
+            hide-details="auto"
+            :disabled="!model.enabled"
+            @update:model-value="onFieldChange(model._uid, 'web_search')"
+          />
           <VSpacer />
           <VBtn
             size="small"
@@ -404,22 +510,23 @@ onBeforeUnmount(() => {
             />
           </VCol>
           <VCol cols="12" md="5">
-            <VTextField
-              v-model="model.base_url"
-              label="Base URL"
-              placeholder="https://api.openai.com/v1"
+            <VSelect
+              :model-value="model.provider"
+              :items="providerOptions"
+              item-title="title"
+              item-value="value"
+              label="模型提供商 / Base URL"
               density="comfortable"
               hide-details="auto"
               :disabled="!model.enabled"
-              :error-messages="modelErrors(model._uid).base_url"
-              @update:model-value="onFieldChange(model._uid, 'base_url')"
+              @update:model-value="value => onProviderChange(model._uid, value)"
             />
           </VCol>
           <VCol cols="12" md="4">
             <VTextField
               v-model="model.model"
               label="模型 ID"
-              placeholder="gpt-4.1-mini"
+              placeholder="deepseek-flash / glm-4.5"
               density="comfortable"
               hide-details="auto"
               :disabled="!model.enabled"
@@ -427,7 +534,7 @@ onBeforeUnmount(() => {
               @update:model-value="onFieldChange(model._uid, 'model')"
             />
           </VCol>
-          <VCol cols="12" md="5">
+          <VCol cols="12" md="8">
             <VTextField
               v-model="model.api_key"
               type="password"
@@ -439,7 +546,7 @@ onBeforeUnmount(() => {
               @update:model-value="onFieldChange(model._uid, 'api_key')"
             />
           </VCol>
-          <VCol cols="12" md="3">
+          <VCol cols="6" md="2">
             <VTextField
               v-model.number="model.timeout_seconds"
               type="number"
@@ -447,7 +554,6 @@ onBeforeUnmount(() => {
               max="600"
               step="1"
               label="超时（秒）"
-              placeholder="60"
               density="comfortable"
               hide-details="auto"
               :disabled="!model.enabled"
@@ -455,18 +561,30 @@ onBeforeUnmount(() => {
               @update:model-value="onFieldChange(model._uid, 'timeout_seconds')"
             />
           </VCol>
-          <VCol cols="12" md="4" class="d-flex align-center">
+          <VCol cols="6" md="2" class="d-flex align-center">
             <VBtn
               :color="testButtonColor(model._uid)"
               variant="tonal"
               :loading="testStateOf(model._uid).phase === 'loading'"
               :disabled="!model.enabled || testStateOf(model._uid).phase === 'loading'"
               :title="testStateOf(model._uid).message || '测试模型配置'"
-              style="width: 112px"
+              block
               @click="testModel(index)"
             >
               {{ testButtonText(model._uid) }}
             </VBtn>
+          </VCol>
+          <VCol v-if="model.provider === 'custom'" cols="12">
+            <VTextField
+              v-model="model.base_url"
+              label="自定义 Base URL"
+              placeholder="https://api.example.com/v1"
+              density="comfortable"
+              hide-details="auto"
+              :disabled="!model.enabled"
+              :error-messages="modelErrors(model._uid).base_url"
+              @update:model-value="onFieldChange(model._uid, 'base_url')"
+            />
           </VCol>
         </VRow>
       </VCardText>
