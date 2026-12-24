@@ -1,0 +1,80 @@
+# 115 STRM同步助手（P115StrmSync）
+
+MoviePilot V3 插件，作者 Piean，版本 1.0.0。
+
+绑定 **MP 设置 → 存储** 里的内置 `u115` 实例，不保存 Cookie、不扫码。按同步实例把 115 与本地 STRM 做增量同步。
+
+## 功能
+
+- 多同步实例，每个实例独立方向：
+  - `115 → 本地`：115 新增/更新文件 → 本地生成 STRM；
+  - `本地 → 115`：通过 MP 内置 u115 上传（SHA1 秒传优先）→ 验证成功后本地原文件变 STRM。
+- 定时增量同步，默认 `*/30 * * * *`；可使用更新时间游标（0 = 从最早，等价全量）。
+- `MP整理目标目录` 实例开关：仅对 `115 → 本地` 有效；通过 MP `TransferComplete` 成功事件对目标路径近实时同步，定时扫描保留 10 分钟宽限做兜底（避免 MP 暂存文件）。
+- 本地→115 实例使用 `watchfiles` 实时监听；上传前做稳定性确认。
+- 同目录字幕、音轨、刮削附件同步下载（不按文件名匹配，只看同目录与扩展名；需要开启“同步同目录附件”）。
+- 自动刮削开关，两个方向都生效：通过 MP 原生 `MetadataScrape` 触发；MP 支持本地和 115 存储。
+- 每个实例的目录对比：只显示仅来源有 / 仅目标有 的下一级文件夹。
+- Vue 联邦配置页、总览页（状态、快捷入口、运行记录、目录对比）。
+
+## 明确不做
+
+- 不保存/读取 115 Cookie；
+- 不做媒体服务器刷新、Emby 媒体信息、媒体库操作；
+- 不做删除/改名/移动自动同步（用户可用目录对比人工处理）；
+- 不做 115 生活事件、115 轮询监听（内置 u115 没有事件接口；仅 MP整理成功事件 + 定时）；
+- 不做 115 签到（内置 u115 无签到接口，开关在 UI 中禁用并说明）；
+- 不做独立全量同步（将实例“起始更新时间”留空/0 即可全量）；
+- 不做独立“MP整理监控”功能。
+
+## 配置说明
+
+### 全局
+
+- `enabled`、`notify_enabled`、`notify_language`（zh/en）。
+- `storage_id`：MP 存储实例 ID；留空自动取第一个 115 类型实例。
+- `cron`：定时扫描周期，默认 30 分钟一次。
+- `scrape_enabled`：自动刮削开关。
+- `sync_sidecars`：是否下载同目录附件。
+- `media_extensions`、`subtitle_extensions`、`audio_extensions`、`metadata_extensions`、`blacklist`、`min_file_size`。
+- URL：`url_format`（pickcode/pickname）、`url_encode`、`url_template_enabled/url_template/url_template_custom`。
+- 文件名：`filename_template_enabled/filename_template/filename_template_custom`。
+- `moviepilot_address`：默认自动取 MP 的 `APP_DOMAIN`，也可手工覆盖。
+
+### 同步实例
+
+```json
+{
+  "id": "实例唯一ID",
+  "name": "名称",
+  "enabled": true,
+  "direction": "cloud_to_local 或 local_to_cloud",
+  "source_path": "方向相关的源路径",
+  "target_path": "方向相关的目标路径",
+  "mp_target": false,
+  "start_time": 0
+}
+```
+
+- `cloud_to_local`：`source_path` 是 115 绝对路径，`target_path` 是本地路径；`mp_target` 可开启。
+- `local_to_cloud`：`source_path` 是本地路径，`target_path` 是 115 绝对路径。
+- `start_time` 是首次/重置后的更新时间起点（Unix 秒，0 表示全量）。实际游标保存在 plugin data，成功后自动推进；在配置里改变 `start_time` 会重置游标。
+- 日期时间在 UI 中使用 `datetime-local`，内部按 Unix 秒保存。
+
+## 行为边界与安全
+
+- **不要假设“文件出现 = MP整理成功”**：内置 u115 整理复制会使用 `mp-transfer-*` 暂存目录，移动后改名会短暂出现旧名字。现在统一用“MP整理目标目录”开关：只有开启的实例会监听 MP `TransferComplete`；普通 115 源只做 30 分钟定时 + 手动 + 稳定检查。
+- 115→本地：写 `.strm` 使用临时文件 + `fsync` + `os.replace`；内容相同不重复写。附属文件最多下载同目录（有媒体的目录）中扩展名匹配的文件，原子替换；失败不推进游标。
+- 本地→115：使用宿主 `StorageChain.upload_file`，由内置 u115 自动走 SHA1 秒传（miss 再 OSS 分片）；上传后必须严格 `get_file_item_strict` 确认文件存在且大小一致，才写本地 `.strm` 并删除本地源视频。失败/目标冲突时保留源文件。
+- 目标已有同名文件但大小不一致：标记冲突、不上传、不覆盖、不删源。
+- 插件不删除 115 上的任何文件；不删除本地未由本插件生成的文件。
+- 115 源定时扫描中的“更新时间游标”成功后推进到本次开始时间；`mp_target` 实例保留 10 分钟安全回看窗口，以免漏掉扫描期间新出现但尚在宽限期的文件。事件/监听触发只处理目标路径，不推进完整扫描游标。
+
+## API
+
+- `GET /overview`：状态、存储、实例、游标、最近运行。
+- `GET /storages`：MP 中的 115 存储实例（不含凭据）。
+- `POST /run`：`{instance_id?}` 后台立即同步。
+- `POST /directory_diff`：`{instance_id}` 返回 `source_only` / `target_only`。
+- `POST /reset_cursor`：`{instance_id}` 重置游标为 0。
+- `GET /redirect_url?pickcode=...`：302 跳转到 MP 内置 u115 提供的播放直链（匿名）。

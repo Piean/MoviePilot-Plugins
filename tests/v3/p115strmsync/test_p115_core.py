@@ -1,0 +1,391 @@
+"""P115StrmSync 纯逻辑/引擎测试（不依赖 MoviePilot 真实存储）。"""
+from __future__ import annotations
+
+import importlib
+import posixpath
+import sys
+import tempfile
+import types
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[3]
+PLUGIN_DIR = ROOT / "plugins.v3" / "p115strmsync"
+PACKAGE = "p115strmsync_pure"
+
+
+def load_module(name: str):
+    if PACKAGE not in sys.modules:
+        package = types.ModuleType(PACKAGE)
+        package.__path__ = [str(PLUGIN_DIR)]
+        sys.modules[PACKAGE] = package
+    return importlib.import_module(f"{PACKAGE}.{name}")
+
+
+config_mod = load_module("config")
+fmt = load_module("strm_format")
+engine_mod = load_module("sync_engine")
+state_mod = load_module("state")
+events_mod = load_module("mp_events")
+diff_mod = load_module("directory_diff")
+
+
+def _item(path, size=100, mtime=1000, pickcode="pickcode000000001", fileid="f1", typ="file"):
+    return SimpleNamespace(
+        path=path,
+        name=posixpath.basename(path.rstrip("/")),
+        type=typ,
+        size=size,
+        modify_time=mtime,
+        pickcode=pickcode,
+        fileid=fileid,
+    )
+
+
+class FakeAdapter:
+    def __init__(self):
+        self.cloud = {}
+        self.bytes = {}
+        self.uploads = []
+        self.fail_download_paths = set()
+        self.commit_upload = True
+        self.fail_upload = False
+        self._seq = 0
+        self.fail_download = False
+
+    def storage(self):
+        return "u115"
+
+    def add(self, path, data=b"x", mtime=1000, pickcode=None, fileid=None):
+        self._seq += 1
+        path = posixpath.normpath(path)
+        pc = pickcode or f"pickcode{self._seq:08d}"
+        it = _item(path, size=len(data), mtime=mtime, pickcode=pc, fileid=fileid or f"f{self._seq}")
+        self.cloud[path] = it
+        self.bytes[path] = data
+        return it
+
+    def resolve_storage_id(self):
+        return "u115"
+
+    def get_cloud_item(self, storage_id, path):
+        return self.cloud.get(posixpath.normpath(path))
+
+    def list_cloud_files(self, storage_id, root_path, recursive=True):
+        root = posixpath.normpath(root_path)
+        items = []
+        for path, item in self.cloud.items():
+            if path == root or path.startswith(root.rstrip("/") + "/"):
+                if not recursive and posixpath.dirname(path) != root:
+                    continue
+                items.append(item)
+        return sorted(items, key=lambda i: i.path)
+
+    def list_cloud_children(self, storage_id, root_path):
+        root = posixpath.normpath(root_path)
+        result = []
+        for path, item in self.cloud.items():
+            if posixpath.dirname(path) == root:
+                result.append(item)
+        return result
+
+    def upload_file(self, storage_id, target_dir_path, local_path, new_name):
+        if self.fail_upload:
+            raise RuntimeError("upload boom")
+        data = Path(local_path).read_bytes()
+        target = posixpath.normpath(posixpath.join(target_dir_path, new_name))
+        self._seq += 1
+        item = _item(target, size=len(data), mtime=2000, pickcode=f"pickcode{self._seq:08d}", fileid=f"f{self._seq}")
+        self.uploads.append((str(local_path), target))
+        if self.commit_upload:
+            self.cloud[target] = item
+            self.bytes[target] = data
+        return item
+
+    def safe_download_into(self, item, target, *, expected_size=None):
+        if self.fail_download or item.path in self.fail_download_paths:
+            raise RuntimeError("download boom")
+        data = self.bytes.get(item.path)
+        if data is None:
+            raise RuntimeError("missing fake cloud bytes")
+        if expected_size is not None and len(data) != expected_size:
+            raise RuntimeError("size mismatch")
+        Path(target).parent.mkdir(parents=True, exist_ok=True)
+        Path(target).write_bytes(data)
+
+    def get_stream_url_by_pickcode(self, storage_id, pickcode):
+        return "https://cdn.test/file", {"User-Agent": "x"}
+
+
+def _cfg(root, *, direction="cloud_to_local", mp_target=False, **overrides):
+    data = {
+        "enabled": True,
+        "notify_enabled": False,
+        "storage_id": "u115",
+        "sync_sidecars": True,
+        "scrape_enabled": True,
+        "moviepilot_address": "http://mp.test/api/v1/plugin/P115StrmSync/redirect_url",
+        "instances": [
+            {
+                "id": "i1",
+                "name": "test",
+                "enabled": True,
+                "direction": direction,
+                "source_path": "/115/Media" if direction == "cloud_to_local" else str(root / "src"),
+                "target_path": str(root / "local") if direction == "cloud_to_local" else "/115/Target",
+                "mp_target": mp_target,
+                "start_time": 0,
+            }
+        ],
+    }
+    data.update(overrides)
+    return config_mod.PluginConfig.from_dict(data)
+
+
+def _run(engine, config, cursor=0, **kwargs):
+    return engine.run_instance(config.instances[0], storage_id="u115", cursor=cursor, **kwargs)
+
+
+def test_config_defaults_paths_and_direction():
+    cfg = config_mod.PluginConfig.from_dict({
+        "enabled": True,
+        "instances": [
+            {"id": "a", "direction": "cloud_to_local", "source_path": "115/Media/", "target_path": "/tmp/local/", "mp_target": True},
+            {"id": "b", "direction": "local_to_cloud", "source_path": "/tmp/src/", "target_path": "115/Target", "mp_target": True},
+        ],
+    })
+    a, b = cfg.instances
+    assert a.source_path == "/115/Media" and a.target_path == "/tmp/local"
+    assert a.mp_target is True
+    assert b.source_path == "/tmp/src" and b.target_path == "/115/Target"
+    assert b.mp_target is False
+    assert cfg.media_extensions and "mkv" in cfg.media_extensions
+    assert cfg.url_format == "pickcode"
+    assert cfg.cron == "*/30 * * * *"
+    assert cfg.notify_language == "zh"
+    assert config_mod.default_config_dict()["cron"] == "*/30 * * * *"
+
+
+def test_strm_url_and_filename_formatting():
+    url = fmt.build_strm_url(
+        pickcode="abcdefghijk123456", file_name="影片 01.mkv", file_path="/115/影片 01.mkv", file_id="1",
+        base_url="http://mp.test/api/v1/plugin/P115StrmSync/redirect_url", url_format="pickcode",
+        url_encode=False, url_template_enabled=False, url_template="", url_template_custom="",
+    )
+    assert url == "http://mp.test/api/v1/plugin/P115StrmSync/redirect_url?pickcode=abcdefghijk123456"
+    url = fmt.build_strm_url(
+        pickcode="abcdefghijk123456", file_name="影片 01.mkv", file_path="/115/影片 01.mkv", file_id="1",
+        base_url="http://mp.test/redirect", url_format="pickname", url_encode=True,
+        url_template_enabled=False, url_template="", url_template_custom="",
+    )
+    assert "file_name=%E5%BD%B1%E7%89%87%2001.mkv" in url
+    url = fmt.build_strm_url(
+        pickcode="pc", file_name="x.mkv", file_path="/115/x.mkv", file_id="9",
+        base_url="http://base", url_format="pickcode", url_encode=False, url_template_enabled=True,
+        url_template="http://play.test/{{ pickcode }}?n={{ file_name | urlencode }}",
+        url_template_custom="mkv => custom://{{ pickcode }}",
+    )
+    assert url == "custom://pc"
+    assert fmt.build_strm_filename(file_name="movie.mkv", file_path="/115/movie.mkv", file_id="1", template_enabled=False, filename_template="", filename_template_custom="") == "movie.strm"
+    assert fmt.build_strm_filename(file_name="movie.iso", file_path="/115/movie.iso", file_id="1", template_enabled=False, filename_template="", filename_template_custom="") == "movie.iso.strm"
+    assert fmt.build_strm_filename(file_name="movie.mkv", file_path="/115/movie.mkv", file_id="1", template_enabled=True, filename_template="{{ file_stem }}-{{ file_id }}{{ file_suffix }}.strm", filename_template_custom="") == "movie-1.mkv.strm"
+    assert fmt.is_temp_cloud_path("/115/Media/mp-transfer-abc/movie.mkv")
+    assert not fmt.is_temp_cloud_path("/115/Media/Movie.mkv")
+
+
+def test_cloud_to_local_generates_strm_sidecars_and_scrapes():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        adapter = FakeAdapter()
+        adapter.add("/115/Media/Film.2024.mkv", b"video-data", 1000, pickcode="abcdefghijklmnopq")
+        adapter.add("/115/Media/Whatever.Ass", b"subtitle", 1000)
+        adapter.add("/115/Media/poster.jpg", b"image", 1000)
+        adapter.add("/115/Nowwhere/not_matching.srt", b"orphan", 1000)
+        adapter.add("/115/Media/Old.mkv", b"old", 500)
+        cfg = _cfg(root)
+        scraped = []
+        engine = engine_mod.SyncEngine(
+            cfg, adapter, base_url="http://mp.test/api/v1/plugin/P115StrmSync/redirect_url",
+            scrape_callback=lambda **kw: scraped.append(kw), now=lambda: 2000.0, sleep=lambda _: None,
+        )
+        result = _run(engine, cfg, cursor=600)
+        assert result.success, result.to_dict()
+        assert result.media_written == 1
+        assert result.sidecar_written == 2
+        strm = root / "local" / "Film.2024.strm"
+        assert strm.read_text() == "http://mp.test/api/v1/plugin/P115StrmSync/redirect_url?pickcode=abcdefghijklmnopq"
+        assert (root / "local/Film.2024.strm")
+        assert (root / "local/Whatever.Ass").read_bytes() == b"subtitle"
+        assert (root / "local/poster.jpg").exists()
+        assert not (root / "local/not_matching.srt").exists()  # 没有视频的同级目录不下载
+        assert not (root / "local/Old.strm").exists()  # 低于游标
+        assert result.cursor_after == 2000
+        assert len(scraped) == 1
+        assert scraped[0]["storage"] == "local" and scraped[0]["extension"] == "strm"
+
+
+def test_mp_target_age_guard_and_cursor_overlap():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        adapter = FakeAdapter()
+        adapter.add("/115/Media/Old.mkv", b"old", 1000)
+        adapter.add("/115/Media/New.mkv", b"new", 1800)
+        cfg = _cfg(root, mp_target=True)
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/api/v1/plugin/P115StrmSync/redirect_url", now=lambda: 2000.0, sleep=lambda _: None)
+        result = _run(engine, cfg, cursor=500)
+        assert result.success
+        assert result.media_written == 1
+        assert (root / "local/Old.strm").exists() and not (root / "local/New.strm").exists()
+        assert result.cursor_after == 1400  # 2000 - 600s 安全回看
+        # 30 分钟后，New 已超过宽限，且 utime >= 1400，可以补处理。
+        later = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/api/v1/plugin/P115StrmSync/redirect_url", now=lambda: 2600.0, sleep=lambda _: None)
+        result2 = _run(later, cfg, cursor=1400)
+        assert result2.success and result2.media_written == 1
+        assert (root / "local/New.strm").exists()
+        # 事件触发忽略游标与宽限
+        adapter.add("/115/Media/Event.mkv", b"event", 2500)
+        ev = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/api/v1/plugin/P115StrmSync/redirect_url", now=lambda: 2600.0, sleep=lambda _: None)
+        adapter.add("/115/Media/Event.ass", b"event-sub", 2500)
+        r = _run(ev, cfg, cursor=2500, only_paths=["/115/Media/Event.mkv"])
+        assert r.success and (root / "local/Event.strm").exists()
+        # MP 事件通常只携带主媒体路径；事件同步必须补齐同目录附件
+        assert (root / "local/Event.ass").read_bytes() == b"event-sub"
+
+
+def test_cloud_sidecar_failure_marks_run_failed_and_no_cursor_advance():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        adapter = FakeAdapter()
+        adapter.add("/115/Media/Movie.mkv", b"v", 1000)
+        adapter.add("/115/Media/Sub.srt", b"s", 1000)
+        adapter.fail_download_paths.add("/115/Media/Sub.srt")
+        cfg = _cfg(root)
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 2000.0, sleep=lambda _: None)
+        r = _run(engine, cfg, cursor=0)
+        assert r.failed == 1 and not r.success
+        assert r.cursor_after == 0
+        assert (root / "local/Movie.strm").exists()
+        assert not (root / "local/Sub.srt").exists()
+
+
+def test_local_to_cloud_upload_verifies_then_writes_strm_and_removes_source():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "src"
+        (src / "Shows").mkdir(parents=True)
+        media = src / "Shows" / "Episode.01.mkv"
+        media.write_bytes(b"video-content")
+        adapter = FakeAdapter()
+        cfg = _cfg(root, direction="local_to_cloud")
+        scraped = []
+        engine = engine_mod.SyncEngine(
+            cfg, adapter, base_url="http://mp.test/api/v1/plugin/P115StrmSync/redirect_url",
+            scrape_callback=lambda **kw: scraped.append(kw), now=lambda: 2000.0, sleep=lambda _: None,
+        )
+        r = _run(engine, cfg, cursor=0)
+        assert r.success, r.to_dict()
+        assert r.uploaded == 1 and r.media_written == 1
+        assert not media.exists()
+        strm = src / "Shows" / "Episode.01.strm"
+        assert strm.exists()
+        assert "pickcode" in strm.read_text()
+        assert adapter.uploads and adapter.uploads[0][1] == "/115/Target/Shows/Episode.01.mkv"
+        assert len(scraped) == 1 and scraped[0]["storage"] == "u115"
+        assert r.cursor_after == 0  # 本地→115 不使用更新时间游标
+
+
+def test_local_upload_failure_keeps_source_file():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "src"
+        src.mkdir()
+        media = src / "Movie.mkv"
+        media.write_bytes(b"video")
+        adapter = FakeAdapter()
+        adapter.commit_upload = False  # 上传"成功"返回但严格查询一直不可见
+        cfg = _cfg(root, direction="local_to_cloud")
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 2000.0, sleep=lambda _: None)
+        r = _run(engine, cfg)
+        assert not r.success and r.failed == 1
+        assert media.exists()
+        assert not (src / "Movie.strm").exists()
+
+
+def test_local_upload_remote_conflict_does_not_overwrite_or_delete_source():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "src"
+        src.mkdir()
+        media = src / "Movie.mkv"
+        media.write_bytes(b"video")
+        adapter = FakeAdapter()
+        adapter.add("/115/Target/Movie.mkv", b"different-size", 1)
+        cfg = _cfg(root, direction="local_to_cloud")
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 2000.0, sleep=lambda _: None)
+        r = _run(engine, cfg)
+        assert not r.success and r.failed == 1
+        assert media.exists()
+        assert not (src / "Movie.strm").exists()
+        assert adapter.uploads == []
+
+
+def test_directory_diff_only_returns_differences():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "local" / "OnlyLocal").mkdir(parents=True)
+        (root / "local" / "Both").mkdir()
+        adapter = FakeAdapter()
+        adapter.cloud["/115/Media/OnlyCloud"] = _item("/115/Media/OnlyCloud", size=0, typ="dir", fileid="d1")
+        adapter.cloud["/115/Media/Both"] = _item("/115/Media/Both", size=0, typ="dir", fileid="d2")
+        cfg = _cfg(root)
+        result = diff_mod.compute_directory_diff(adapter, "u115", cfg.instances[0])
+        assert result["source_only"] == ["OnlyCloud"]
+        assert result["target_only"] == ["OnlyLocal"]
+        assert "Both" not in result["source_only"] + result["target_only"]
+
+
+def test_transfer_event_extraction():
+    data = {
+        "transferinfo": {
+            "success": True,
+            "target_diritem": {"path": "/115/Media/Shows/", "storage": "u115", "type": "dir"},
+            "target_item": {"path": "/115/Media/Shows/EP01.mkv", "name": "EP01.mkv", "type": "file", "storage": "u115"},
+            "file_list_new": ["/115/Media/Shows/EP01.mkv"],
+        }
+    }
+    parsed = events_mod.extract_transfer_targets(data)
+    assert parsed["success"] is True
+    assert parsed["storage"] == "u115"
+    assert "/115/Media/Shows/EP01.mkv" in parsed["paths"]
+    failed = events_mod.extract_transfer_targets({"transferinfo": {"success": False}})
+    assert failed["success"] is False
+
+
+def test_state_store_cursor_and_run_history():
+    class FakePlugin:
+        def __init__(self):
+            self.data = {}
+
+        def get_data(self, key):
+            return self.data.get(key)
+
+        def save_data(self, key, value):
+            self.data[key] = value
+
+    inst = config_mod.SyncInstance.from_dict({"id": "a", "source_path": "/115/a", "target_path": "/tmp/a", "start_time": 50})
+    fake = FakePlugin()
+    store = state_mod.SyncStateStore(fake)
+    store.prepare([inst])
+    assert store.cursor_for(inst) == 50
+    store.set_cursor(inst, 100)
+    assert store.cursor_for(inst) == 100
+    # 重新创建 store 后仍保留游标
+    store2 = state_mod.SyncStateStore(fake)
+    store2.prepare([inst])
+    assert store2.cursor_for(inst) == 100
+    # 用户修改配置的 start_time 时重置游标
+    inst2 = config_mod.SyncInstance.from_dict({"id": "a", "source_path": "/115/a", "target_path": "/tmp/a", "start_time": 80})
+    store2.prepare([inst2])
+    assert store2.cursor_for(inst2) == 80
+    store2.append_run({"instance_id": "a", "success": True})
+    assert store2.snapshot()["runs"][0]["success"] is True

@@ -58,3 +58,13 @@ pnpm build
 将 `plugins.v3/agentrecognize/` 目录复制为 MoviePilot 插件目录下的 `agentrecognize/`，让宿主扫描插件。仓库根目录另有 `package.v3.json` 与 `icons/AgentRecognize.png`，可按官方插件源格式使用。
 
 > 如果同时启用其它会覆盖 `recognize_media` 的插件（例如 ChatGPT 识别增强、IMDb Source），请留意识别竞争；本插件 `plugin_order=10`，会在它们之前尝试并可能先返回结果。
+
+---
+
+## 第二个插件：115 STRM同步助手（P115StrmSync）
+
+绑定 MP 设置 → 存储里的内置 `u115`（不保存 Cookie），提供多实例 115↔本地 STRM 增量同步。支持 115→本地生成 STRM、本地→115 上传后本地变 STRM、更新时间游标、MP整理目标目录事件近实时、本地 watchfiles、同目录附件下载、自动刮削、目录差异对比和总览。
+
+- 插件目录：[plugins.v3/p115strmsync](plugins.v3/p115strmsync)
+- 说明：[P115StrmSync README](plugins.v3/p115strmsync/README.md)
+- 设计：[P115StrmSync 设计](docs/P115StrmSync设计.md)

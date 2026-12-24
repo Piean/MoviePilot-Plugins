@@ -1,0 +1,243 @@
+"""P115StrmSync 插件入口测试（最小 MoviePilot 宿主桩）。"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import types
+from enum import Enum
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[3]
+PLUGIN_DIR = ROOT / "plugins.v3" / "p115strmsync"
+
+
+class EventType(Enum):
+    TransferComplete = "TransferComplete"
+    MetadataScrape = "MetadataScrape"
+
+
+class MessageType(Enum):
+    Plugin = "Plugin"
+
+
+class EventManager:
+    def __init__(self):
+        self.registered = []
+        self.sent = []
+
+    def register(self, events):
+        def deco(fn):
+            self.registered.append((events, fn))
+            return fn
+        return deco
+
+    def send_event(self, event_type, data):
+        self.sent.append((event_type, data))
+
+
+class StubPluginBase:
+    def __init__(self):
+        self._data = {}
+        self.posted = []
+
+    def get_data(self, key):
+        return self._data.get(key)
+
+    def save_data(self, key, value):
+        self._data[key] = value
+
+    def post_message(self, **kwargs):
+        self.posted.append(kwargs)
+
+
+def install_stubs():
+    for name in [
+        "app", "app.sdk", "app.sdk.plugin", "app.sdk.logging", "app.sdk.events",
+        "app.schemas", "app.schemas.types", "app.plugins",
+    ]:
+        sys.modules.pop(name, None)
+    app = types.ModuleType("app"); app.__path__ = []
+    schemas = types.ModuleType("app.schemas"); schemas.__path__ = []
+    schema_types = types.ModuleType("app.schemas.types")
+    schema_types.EventType = EventType
+    schema_types.MessageType = MessageType
+    sdk = types.ModuleType("app.sdk"); sdk.__path__ = []
+    sdk_plugin = types.ModuleType("app.sdk.plugin")
+    sdk_plugin._PluginBase = StubPluginBase
+    sdk_logging = types.ModuleType("app.sdk.logging")
+    sdk_logging.logger = SimpleNamespace(
+        info=lambda m: None, warning=lambda m: None, error=lambda m: None, debug=lambda m: None
+    )
+    sdk_events = types.ModuleType("app.sdk.events")
+    em = EventManager()
+    sdk_events.eventmanager = em
+    plugins = types.ModuleType("app.plugins")
+    plugins._PluginBase = StubPluginBase
+    for name, mod in {
+        "app": app, "app.sdk": sdk, "app.sdk.plugin": sdk_plugin,
+        "app.sdk.logging": sdk_logging, "app.sdk.events": sdk_events,
+        "app.schemas": schemas, "app.schemas.types": schema_types,
+        "app.plugins": plugins,
+    }.items():
+        sys.modules[name] = mod
+    app.schemas = schemas
+    app.sdk = sdk
+    app.plugins = plugins
+    sdk.plugin = sdk_plugin
+    sdk.logging = sdk_logging
+    sdk.events = sdk_events
+    schemas.types = schema_types
+    return em
+
+
+def load_plugin(module_name="p115strm_plugin_under_test"):
+    spec = importlib.util.spec_from_file_location(module_name, PLUGIN_DIR / "__init__.py", submodule_search_locations=[str(PLUGIN_DIR)])
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def make_plugin(config):
+    em = install_stubs()
+    module = load_plugin()
+    plugin = module.P115StrmSync()
+    plugin.init_plugin(config)
+    return module, plugin, em
+
+
+def test_plugin_metadata_matches_package_index():
+    package = json.loads((ROOT / "package.v3.json").read_text(encoding="utf-8"))["P115StrmSync"]
+    module, plugin, _ = make_plugin({"enabled": False})
+    cls = module.P115StrmSync
+    assert cls.plugin_name == package["name"] == "115 STRM同步助手"
+    assert cls.plugin_version == package["version"] == "1.0.0"
+    assert cls.plugin_author == package["author"] == "Piean"
+    assert cls.plugin_desc == package["description"]
+    assert (ROOT / "icons" / package["icon"]).is_file()
+
+
+def test_plugin_metadata_and_api_surface():
+    module, plugin, _ = make_plugin({"enabled": False})
+    assert plugin.get_state() is False
+    assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
+    assert module.P115StrmSync.plugin_version == "1.0.0"
+    assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
+    paths = {item["path"] for item in plugin.get_api()}
+    assert {"/overview", "/storages", "/run", "/directory_diff", "/reset_cursor", "/redirect_url"} <= paths
+    assert module.P115StrmSync.get_render_mode() == ("vue", "dist/assets")
+
+
+def test_event_handler_uses_transfer_complete_for_mp_target_instances():
+    install_stubs()
+    module = load_plugin("p115strm_plugin_event_test")
+    plugin = module.P115StrmSync()
+    plugin.init_plugin({
+        "enabled": True,
+        "storage_id": "",
+        "instances": [{
+            "id": "i1", "name": "MP目标", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media", "target_path": "/tmp/strm", "mp_target": True,
+        }],
+    })
+    spawned = []
+    plugin._spawn_run = lambda instance_id, **kwargs: spawned.append((instance_id, kwargs))
+    event = SimpleNamespace(event_data={
+        "transferinfo": {
+            "success": True,
+            "target_item": {"storage": "u115", "path": "/115/Media/Show/EP01.mkv", "name": "EP01.mkv", "type": "file"},
+            "target_diritem": {"storage": "u115", "path": "/115/Media/Show", "type": "dir"},
+            "file_list_new": ["/115/Media/Show/EP01.mkv"],
+        }
+    })
+    plugin._on_transfer_complete(event)
+    assert spawned
+    assert spawned[0][0] == "i1"
+    assert spawned[0][1]["trigger"] == "mp_event"
+    assert "/115/Media/Show/EP01.mkv" in spawned[0][1]["only_paths"]
+    # 失败事件不触发
+    plugin._spawn_run = lambda **kwargs: spawned.append(kwargs)
+    plugin._on_transfer_complete(SimpleNamespace(event_data={"transferinfo": {"success": False}}))
+    assert len(spawned) == 1
+
+
+def test_base_url_auto_appends_redirect_route():
+    module, plugin, _ = make_plugin({"enabled": False, "moviepilot_address": "http://mp.example.com/"})
+    assert plugin._base_url() == "http://mp.example.com/api/v1/plugin/P115StrmSync/redirect_url"
+    # 已填写完整插件路由时原样使用
+    plugin._config.moviepilot_address = "http://mp.example.com/api/v1/plugin/P115StrmSync/redirect_url"
+    assert plugin._base_url() == "http://mp.example.com/api/v1/plugin/P115StrmSync/redirect_url"
+
+
+
+
+def test_run_instance_updates_cursor_after_success_and_reset():
+    module, plugin, _ = make_plugin({
+        "enabled": True,
+        "storage_id": "u115",
+        "instances": [{
+            "id": "i1", "name": "测试", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media", "target_path": "/tmp/strm", "start_time": 0,
+        }],
+    })
+
+    class FakeAdapter:
+        def resolve_storage_id(self):
+            return "u115"
+
+    module.MPStorageAdapter = lambda storage_id: FakeAdapter()
+
+    class FakeEngine:
+        def run_instance(self, instance, **kwargs):
+            return module.SyncRunResult(
+                instance_id=instance.id, instance_name=instance.name,
+                direction=instance.direction, trigger=kwargs.get("trigger", "manual"),
+                success=True, cursor_before=0, cursor_after=2000, media_written=1,
+            )
+
+    plugin._build_engine = lambda adapter, config: FakeEngine()
+    result = plugin._run_instance_by_id("i1", "manual")
+    assert result.success
+    state = plugin._state_store.snapshot()
+    assert state["cursors"]["i1"]["cursor"] == 2000
+    assert state["runs"][-1]["media_written"] == 1
+    reset = plugin.api_reset_cursor({"instance_id": "i1"})
+    assert reset["success"]
+    assert plugin._state_store.cursor_for(plugin._config.instances[0]) == 0
+
+
+def test_overview_reports_builtin_checkin_disabled_reason():
+    module, plugin, _ = make_plugin({
+        "enabled": True,
+        "notify_enabled": False,
+        "instances": [{
+            "id": "i1", "name": "测试", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media", "target_path": "/tmp/strm",
+        }],
+    })
+    overview = plugin.api_overview()
+    assert overview["capabilities"]["checkin"] is False
+    assert "签到" in overview["capabilities"]["checkin_reason"]
+    assert overview["instances"][0]["cursor"] == 0
+    # 存储缺失时会明确报错但仍返回实例状态
+    assert overview["storage"]["available"] is False
+    assert overview["storage"]["message"]
+
+
+def test_notification_uses_official_post_message_when_enabled():
+    module, plugin, _ = make_plugin({"enabled": True, "notify_enabled": True, "notify_language": "zh"})
+    # 绕过真实引擎，仅验证通知出口
+    from importlib import import_module
+    result_mod = import_module("p115strm_plugin_under_test.sync_engine")
+    inst = plugin._config.instances[0] if plugin._config.instances else None
+    if inst is None:
+        from importlib import import_module as im
+        cfg_mod = im("p115strm_plugin_under_test.config")
+        inst = cfg_mod.SyncInstance.from_dict({"id": "i1", "source_path": "/115/a", "target_path": "/tmp/a"})
+    result = result_mod.SyncRunResult(instance_id=inst.id, instance_name="测试", success=True, media_written=1)
+    plugin._notify_result(inst, result)
+    assert plugin.posted
+    assert plugin.posted[0]["title"].startswith("115 STRM 同步完成")

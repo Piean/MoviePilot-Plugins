@@ -1,0 +1,567 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+
+const props = defineProps({
+  initialConfig: { type: Object, default: () => ({}) },
+  api: { type: Object, default: () => ({}) },
+  pluginId: { type: String, default: '' },
+  sourcePluginId: { type: String, default: '' },
+})
+const emit = defineEmits(['save', 'close'])
+
+const directionOptions = [
+  { title: '115 → 本地（生成 STRM）', value: 'cloud_to_local' },
+  { title: '本地 → 115（上传后本地变 STRM）', value: 'local_to_cloud' },
+]
+const languageOptions = [
+  { title: '简体中文', value: 'zh' },
+  { title: 'English', value: 'en' },
+]
+const urlFormatOptions = [
+  { title: 'pickcode（默认，不带文件名）', value: 'pickcode' },
+  { title: 'pickname（追加 file_name）', value: 'pickname' },
+]
+
+let sequence = 0
+function nextId() {
+  sequence += 1
+  return `sync-${Date.now().toString(36)}-${sequence}`
+}
+
+function newInstance(overrides = {}) {
+  return {
+    id: nextId(),
+    name: `同步实例 ${sequence}`,
+    enabled: true,
+    direction: 'cloud_to_local',
+    source_path: '',
+    target_path: '',
+    mp_target: false,
+    start_time: 0,
+    ...overrides,
+  }
+}
+
+function normalizeInstance(raw, index) {
+  const value = raw && typeof raw === 'object' ? raw : {}
+  const direction = value.direction === 'local_to_cloud' ? 'local_to_cloud' : 'cloud_to_local'
+  return {
+    id: typeof value.id === 'string' && value.id ? value.id : nextId(),
+    name: typeof value.name === 'string' && value.name ? value.name : `同步实例 ${index + 1}`,
+    enabled: value.enabled !== false,
+    direction,
+    source_path: typeof value.source_path === 'string' ? value.source_path : '',
+    target_path: typeof value.target_path === 'string' ? value.target_path : '',
+    mp_target: direction === 'cloud_to_local' && Boolean(value.mp_target),
+    start_time: Number.isFinite(Number(value.start_time)) ? Math.max(0, Math.trunc(Number(value.start_time))) : 0,
+  }
+}
+
+function normalizeConfig(raw) {
+  const value = raw && typeof raw === 'object' ? raw : {}
+  const hasInstanceList = Array.isArray(value.instances)
+  const rawInstances = hasInstanceList ? value.instances : []
+  return {
+    enabled: Boolean(value.enabled),
+    notify_enabled: Boolean(value.notify_enabled),
+    notify_language: value.notify_language === 'en' ? 'en' : 'zh',
+    storage_id: typeof value.storage_id === 'string' ? value.storage_id : '',
+    cron: typeof value.cron === 'string' && value.cron ? value.cron : '*/30 * * * *',
+    scrape_enabled: Boolean(value.scrape_enabled),
+    sync_sidecars: Boolean(value.sync_sidecars),
+    media_extensions: typeof value.media_extensions === 'string' ? value.media_extensions : 'mp4,mkv,ts,iso,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,tp,f4v',
+    subtitle_extensions: typeof value.subtitle_extensions === 'string' ? value.subtitle_extensions : 'srt,ass,ssa,sub,idx,sup,vtt',
+    audio_extensions: typeof value.audio_extensions === 'string' ? value.audio_extensions : 'mka,flac,ac3,dts,aac,opus',
+    metadata_extensions: typeof value.metadata_extensions === 'string' ? value.metadata_extensions : 'nfo,xml,jpg,jpeg,png,webp',
+    blacklist: typeof value.blacklist === 'string' ? value.blacklist : '',
+    min_file_size: Number.isFinite(Number(value.min_file_size)) ? Math.max(0, Math.trunc(Number(value.min_file_size))) : 0,
+    url_format: value.url_format === 'pickname' ? 'pickname' : 'pickcode',
+    url_encode: Boolean(value.url_encode),
+    url_template_enabled: Boolean(value.url_template_enabled),
+    url_template: typeof value.url_template === 'string' ? value.url_template : '',
+    url_template_custom: typeof value.url_template_custom === 'string' ? value.url_template_custom : '',
+    filename_template_enabled: Boolean(value.filename_template_enabled),
+    filename_template: typeof value.filename_template === 'string' ? value.filename_template : '',
+    filename_template_custom: typeof value.filename_template_custom === 'string' ? value.filename_template_custom : '',
+    moviepilot_address: typeof value.moviepilot_address === 'string' ? value.moviepilot_address : '',
+    instances: hasInstanceList ? rawInstances.map(normalizeInstance) : [newInstance()],
+  }
+}
+
+const config = reactive(normalizeConfig(props.initialConfig))
+const errors = reactive({})
+const storageItems = ref([])
+const storageLoading = ref(false)
+const storageError = ref('')
+const diffStates = reactive({})
+
+function unwrapResponse(response) {
+  let current = response
+  for (let i = 0; i < 4 && current && typeof current === 'object'; i += 1) {
+    if (current.data && typeof current.data === 'object') {
+      const nested = current.data
+      if (Array.isArray(nested)) return nested
+      if ('success' in nested || 'items' in nested || 'source_only' in nested) {
+        current = nested
+        continue
+      }
+    }
+    break
+  }
+  return current
+}
+
+function errorMessage(error) {
+  const data = error?.response?.data || error?.data || error
+  if (data && typeof data === 'object') {
+    const message = data?.data?.message || data.message || data.detail
+    if (message) return String(message)
+  }
+  return error?.message ? String(error.message) : '请求失败'
+}
+
+async function loadStorages() {
+  storageLoading.value = true
+  storageError.value = ''
+  try {
+    const response = await props.api.get(`plugin/${props.pluginId}/storages`)
+    const data = unwrapResponse(response)
+    const items = Array.isArray(data?.items) ? data.items : []
+    storageItems.value = items.map(item => ({
+      title: `${item.name || item.id}（${item.type || '115'}）`,
+      value: item.id,
+    }))
+    if (data?.message) storageError.value = String(data.message)
+  } catch (error) {
+    console.error(error)
+    storageError.value = `读取 115 存储实例失败：${errorMessage(error)}`
+  } finally {
+    storageLoading.value = false
+  }
+}
+
+onMounted(loadStorages)
+
+function errorOf(id) {
+  return errors[id] || ''
+}
+
+function clearError(id) {
+  delete errors[id]
+}
+
+function tsToInput(timestamp) {
+  const value = Number(timestamp || 0)
+  if (!value) return ''
+  const date = new Date(value * 1000)
+  if (Number.isNaN(date.getTime())) return ''
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+  return local.toISOString().slice(0, 16)
+}
+
+function inputToTs(text) {
+  if (!text) return 0
+  const parsed = new Date(text).getTime()
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0
+}
+
+function setStartTime(item, value) {
+  item.start_time = inputToTs(value)
+  clearError(item.id)
+}
+
+function onDirectionChange(item) {
+  if (item.direction !== 'cloud_to_local') item.mp_target = false
+  clearError(item.id)
+}
+
+function addInstance() {
+  config.instances.push(newInstance())
+}
+
+function removeInstance(index) {
+  const item = config.instances[index]
+  if (item) {
+    delete errors[item.id]
+    delete diffStates[item.id]
+  }
+  config.instances.splice(index, 1)
+}
+
+function moveInstance(index, offset) {
+  const target = index + offset
+  if (target < 0 || target >= config.instances.length) return
+  const [item] = config.instances.splice(index, 1)
+  config.instances.splice(target, 0, item)
+}
+
+function validateConfig() {
+  Object.keys(errors).forEach(key => delete errors[key])
+  let valid = true
+  for (const item of config.instances) {
+    if (!item.enabled) continue
+    const messages = []
+    if (!String(item.source_path || '').trim()) messages.push('请填写来源文件夹')
+    if (!String(item.target_path || '').trim()) messages.push('请填写目标文件夹')
+    if (item.direction === 'cloud_to_local') {
+      if (item.source_path.trim() && !item.source_path.trim().startsWith('/')) messages.push('115 来源文件夹必须是 / 开头的绝对路径')
+    } else if (item.target_path.trim() && !item.target_path.trim().startsWith('/')) {
+      messages.push('115 目标文件夹必须是 / 开头的绝对路径')
+    }
+    if (messages.length) {
+      errors[item.id] = messages.join('；')
+      valid = false
+    }
+  }
+  return valid
+}
+
+function save() {
+  if (!validateConfig()) return
+  emit('save', {
+    enabled: Boolean(config.enabled),
+    notify_enabled: Boolean(config.notify_enabled),
+    notify_language: config.notify_language,
+    storage_id: config.storage_id,
+    cron: String(config.cron || '*/30 * * * *').trim() || '*/30 * * * *',
+    scrape_enabled: Boolean(config.scrape_enabled),
+    sync_sidecars: Boolean(config.sync_sidecars),
+    media_extensions: String(config.media_extensions || ''),
+    subtitle_extensions: String(config.subtitle_extensions || ''),
+    audio_extensions: String(config.audio_extensions || ''),
+    metadata_extensions: String(config.metadata_extensions || ''),
+    blacklist: String(config.blacklist || ''),
+    min_file_size: Number(config.min_file_size || 0),
+    url_format: config.url_format,
+    url_encode: Boolean(config.url_encode),
+    url_template_enabled: Boolean(config.url_template_enabled),
+    url_template: String(config.url_template || ''),
+    url_template_custom: String(config.url_template_custom || ''),
+    filename_template_enabled: Boolean(config.filename_template_enabled),
+    filename_template: String(config.filename_template || ''),
+    filename_template_custom: String(config.filename_template_custom || ''),
+    moviepilot_address: String(config.moviepilot_address || '').trim(),
+    instances: config.instances.map(item => ({
+      id: item.id,
+      name: String(item.name || '').trim() || '同步实例',
+      enabled: Boolean(item.enabled),
+      direction: item.direction,
+      source_path: String(item.source_path || '').trim(),
+      target_path: String(item.target_path || '').trim(),
+      mp_target: item.direction === 'cloud_to_local' && Boolean(item.mp_target),
+      start_time: Math.max(0, Math.trunc(Number(item.start_time || 0))),
+    })),
+  })
+}
+
+const canCompareReady = computed(() => !storageLoading.value)
+
+async function compareDirectory(item) {
+  const state = diffStates[item.id] || { loading: false, error: '', source_only: [], target_only: [], done: false }
+  state.loading = true
+  state.error = ''
+  diffStates[item.id] = state
+  try {
+    const response = await props.api.post(`plugin/${props.pluginId}/directory_diff`, { instance_id: item.id })
+    const data = unwrapResponse(response)
+    if (!data || data.success === false) {
+      state.error = String(data?.message || '目录对比失败')
+    } else {
+      state.source_only = Array.isArray(data.source_only) ? data.source_only : []
+      state.target_only = Array.isArray(data.target_only) ? data.target_only : []
+      state.done = true
+    }
+  } catch (error) {
+    state.error = errorMessage(error)
+  } finally {
+    state.loading = false
+  }
+  diffStates[item.id] = state
+}
+</script>
+
+<template>
+  <div class="pa-5">
+    <div class="text-h6 mb-1">115 STRM同步助手</div>
+    <div class="text-body-2 text-medium-emphasis mb-4">
+      115 源同步生成 STRM；本地源上传 115 后本地生成 STRM。所有同步实例共用本页 STRM 设置。
+    </div>
+
+    <VCard variant="tonal" class="mb-4">
+      <VCardText>
+        <div class="text-subtitle-1 font-weight-medium mb-2">基础设置</div>
+        <VSwitch v-model="config.enabled" color="primary" label="启用插件" />
+        <VRow class="mt-2" density="comfortable">
+          <VCol cols="12" md="4">
+            <VSwitch v-model="config.notify_enabled" color="primary" label="通知开关" hide-details="auto" />
+          </VCol>
+          <VCol cols="12" md="4">
+            <VSelect
+              v-model="config.notify_language"
+              :items="languageOptions"
+              item-title="title"
+              item-value="value"
+              label="通知语言"
+              density="comfortable"
+              hide-details="auto"
+            />
+          </VCol>
+          <VCol cols="12" md="4">
+            <VSwitch :model-value="false" color="primary" label="115 签到（当前不可用）" disabled hide-details="auto" />
+          </VCol>
+        </VRow>
+        <div class="text-caption text-medium-emphasis mt-2">
+          当前绑定 MP 内置 u115（OAuth 开放接口），它不提供 115 签到接口，因此签到开关无法开启；如需签到请在 MP 存储里额外配置 115网盘Plus。
+        </div>
+      </VCardText>
+    </VCard>
+
+    <VCard variant="outlined" class="mb-4">
+      <VCardText>
+        <div class="text-subtitle-1 font-weight-medium mb-1">115 存储实例（来自 MP 设置 → 存储）</div>
+        <VSelect
+          v-model="config.storage_id"
+          :items="storageItems"
+          item-title="title"
+          item-value="value"
+          label="内置 u115 存储实例（不填则使用第一个）"
+          density="comfortable"
+          :loading="storageLoading"
+          :menu-props="{ maxHeight: 320 }"
+          hide-details="auto"
+        />
+        <VAlert v-if="storageError" type="warning" variant="tonal" density="compact" class="mt-2">
+          {{ storageError }}
+        </VAlert>
+        <div class="text-caption text-medium-emphasis mt-2">
+          本插件不读取/保存 115 Cookie，仅通过 MP 的 StorageChain 使用你已授权的存储实例。
+        </div>
+      </VCardText>
+    </VCard>
+
+    <VCard variant="outlined" class="mb-4">
+      <VCardText>
+        <div class="text-subtitle-1 font-weight-medium mb-2">STRM 同步设置（全局，所有实例共用）</div>
+        <VRow density="comfortable">
+          <VCol cols="12" md="6">
+            <VTextField
+              v-model="config.cron"
+              label="定时扫描 cron"
+              placeholder="*/30 * * * *"
+              density="comfortable"
+              hide-details="auto"
+              hint="默认每 30 分钟；115 源未开启 MP 整理事件时只靠它和手动同步"
+            />
+          </VCol>
+          <VCol cols="6" md="3">
+            <VSwitch v-model="config.scrape_enabled" color="primary" label="自动刮削" density="compact" hide-details="auto" />
+          </VCol>
+          <VCol cols="6" md="3">
+            <VSwitch v-model="config.sync_sidecars" color="primary" label="同步同目录附件" density="compact" hide-details="auto" />
+          </VCol>
+          <VCol cols="12">
+            <VTextField
+              v-model="config.moviepilot_address"
+              label="MoviePilot 根地址（留空自动取 MP 设置）"
+              placeholder="http://mp.example.com"
+              hint="插件会自动补 /api/v1/plugin/P115StrmSync/redirect_url；若填写完整路径则原样使用"
+              density="comfortable"
+              hide-details="auto"
+            />
+          </VCol>
+          <VCol cols="12" md="6">
+            <VSelect
+              v-model="config.url_format"
+              :items="urlFormatOptions"
+              item-title="title"
+              item-value="value"
+              label="默认 STRM URL 格式"
+              density="comfortable"
+              hide-details="auto"
+            />
+          </VCol>
+          <VCol cols="12" md="6">
+            <VSwitch v-model="config.url_encode" color="primary" label="URL 编码（pickname 的 file_name）" hide-details="auto" />
+          </VCol>
+          <VCol cols="12">
+            <div class="text-subtitle-2 mt-2">媒体与附件过滤</div>
+          </VCol>
+          <VCol cols="12" md="6">
+            <VTextField v-model="config.media_extensions" label="媒体扩展名（逗号分隔）" density="comfortable" hide-details="auto" />
+          </VCol>
+          <VCol cols="12" md="6">
+            <VTextField v-model="config.min_file_size" type="number" label="最小媒体文件大小（字节，0=不限制）" density="comfortable" hide-details="auto" />
+          </VCol>
+          <VCol cols="12" md="4">
+            <VTextField v-model="config.subtitle_extensions" label="字幕扩展名" density="comfortable" hide-details="auto" />
+          </VCol>
+          <VCol cols="12" md="4">
+            <VTextField v-model="config.audio_extensions" label="音轨扩展名" density="comfortable" hide-details="auto" />
+          </VCol>
+          <VCol cols="12" md="4">
+            <VTextField v-model="config.metadata_extensions" label="刮削附件扩展名" density="comfortable" hide-details="auto" />
+          </VCol>
+          <VCol cols="12">
+            <VTextarea v-model="config.blacklist" label="文件名黑名单（每行一个关键词）" rows="2" auto-grow density="comfortable" hide-details="auto" />
+          </VCol>
+        </VRow>
+
+        <div class="text-subtitle-2 mt-4 mb-1">自定义 URL / 文件名模板</div>
+        <div class="text-caption text-medium-emphasis mb-2">
+          URL 模板变量：base_url、pickcode、file_name、file_path、file_id；文件名模板变量：file_name、file_path、file_stem、file_suffix、file_id、ext。支持过滤器 upper、lower、urlencode、path_encode、sanitize。
+        </div>
+        <VRow density="comfortable">
+          <VCol cols="12" md="6">
+            <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
+          </VCol>
+          <VCol cols="12" md="6">
+            <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
+          </VCol>
+          <VCol v-if="config.url_template_enabled" cols="12" md="6">
+            <VTextarea v-model="config.url_template" label="URL 基础模板（Jinja2 或 {{ 变量 | 过滤器 }}）" rows="2" auto-grow density="comfortable" hide-details="auto" />
+          </VCol>
+          <VCol v-if="config.url_template_enabled" cols="12" md="6">
+            <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext1,ext2 => template）" rows="2" auto-grow density="comfortable" hide-details="auto" />
+          </VCol>
+          <VCol v-if="config.filename_template_enabled" cols="12" md="6">
+            <VTextarea v-model="config.filename_template" label="文件名基础模板" rows="2" auto-grow density="comfortable" hide-details="auto" />
+          </VCol>
+          <VCol v-if="config.filename_template_enabled" cols="12" md="6">
+            <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext1,ext2 => template）" rows="2" auto-grow density="comfortable" hide-details="auto" />
+          </VCol>
+        </VRow>
+      </VCardText>
+    </VCard>
+
+    <div class="d-flex align-center mb-2">
+      <div class="text-subtitle-1 font-weight-medium">同步实例</div>
+      <VSpacer />
+      <VBtn color="primary" variant="tonal" size="small" prepend-icon="mdi-plus" @click="addInstance">新增实例</VBtn>
+    </div>
+
+    <VAlert v-if="!config.instances.length" type="info" variant="tonal" class="mb-3">暂无同步实例，点击“新增实例”创建。</VAlert>
+
+    <VCard v-for="(item, index) in config.instances" :key="item.id" variant="outlined" class="mb-3">
+      <VCardText>
+        <div class="d-flex align-center flex-wrap ga-2 mb-2">
+          <VTextField
+            v-model="item.name"
+            label="实例名称"
+            density="compact"
+            hide-details="auto"
+            style="max-width: 260px"
+          />
+          <VSwitch
+            :model-value="item.enabled"
+            color="primary"
+            label="启用"
+            density="compact"
+            hide-details="auto"
+            @update:model-value="value => { item.enabled = Boolean(value); clearError(item.id) }"
+          />
+          <VSpacer />
+          <VBtn size="small" variant="text" :disabled="index === 0" @click="moveInstance(index, -1)">上移</VBtn>
+          <VBtn size="small" variant="text" :disabled="index === config.instances.length - 1" @click="moveInstance(index, 1)">下移</VBtn>
+          <VBtn size="small" variant="text" color="error" @click="removeInstance(index)">删除</VBtn>
+        </div>
+
+        <VRow density="comfortable">
+          <VCol cols="12" md="6">
+            <VSelect
+              v-model="item.direction"
+              :items="directionOptions"
+              item-title="title"
+              item-value="value"
+              label="同步方向"
+              density="comfortable"
+              hide-details="auto"
+              @update:model-value="onDirectionChange(item)"
+            />
+          </VCol>
+          <VCol cols="12" md="6">
+            <VTextField
+              type="datetime-local"
+              label="起始更新时间（留空=从最早/全量）"
+              density="comfortable"
+              hide-details="auto"
+              :model-value="tsToInput(item.start_time)"
+              @update:model-value="value => setStartTime(item, value)"
+            />
+          </VCol>
+          <VCol cols="12" md="6">
+            <VTextField
+              v-model="item.source_path"
+              :label="item.direction === 'cloud_to_local' ? '115 来源文件夹（绝对路径）' : '本地来源文件夹'"
+              :placeholder="item.direction === 'cloud_to_local' ? '/115/媒体' : '/volume1/media'"
+              density="comfortable"
+              hide-details="auto"
+              @update:model-value="clearError(item.id)"
+            />
+          </VCol>
+          <VCol cols="12" md="6">
+            <VTextField
+              v-model="item.target_path"
+              :label="item.direction === 'cloud_to_local' ? '本地目标文件夹' : '115 目标文件夹（绝对路径）'"
+              :placeholder="item.direction === 'cloud_to_local' ? '/volume1/strm' : '/115/STRM目标'"
+              density="comfortable"
+              hide-details="auto"
+              @update:model-value="clearError(item.id)"
+            />
+          </VCol>
+          <VCol v-if="item.direction === 'cloud_to_local'" cols="12">
+            <VSwitch
+              v-model="item.mp_target"
+              color="primary"
+              label="此 115 来源目录是 MP 整理目标目录（使用 MP TransferComplete 事件触发近实时同步）"
+              hide-details="auto"
+            />
+            <div class="text-caption text-medium-emphasis">
+              开启后：成功事件触发对应路径同步，并跳过 mp-transfer-* 临时目录；定时扫描保留 10 分钟宽限兜底。
+            </div>
+          </VCol>
+        </VRow>
+
+        <VAlert v-if="errorOf(item.id)" type="error" variant="tonal" density="compact" class="mt-2">
+          {{ errorOf(item.id) }}
+        </VAlert>
+
+        <div class="d-flex align-center flex-wrap ga-2 mt-3">
+          <VBtn
+            size="small"
+            variant="tonal"
+            color="primary"
+            prepend-icon="mdi-folder-compare"
+            :loading="diffStates[item.id]?.loading"
+            :disabled="!canCompareReady"
+            @click="compareDirectory(item)"
+          >
+            对比目录
+          </VBtn>
+          <span class="text-caption text-medium-emphasis">对比使用已保存的实例配置；只显示单边存在的下一级文件夹。</span>
+        </div>
+
+        <div v-if="diffStates[item.id]?.error" class="text-caption text-error mt-2">{{ diffStates[item.id].error }}</div>
+        <div v-if="diffStates[item.id]?.done" class="mt-2">
+          <div v-if="!diffStates[item.id].source_only.length && !diffStates[item.id].target_only.length" class="text-caption text-success">无差异</div>
+          <VRow v-else density="compact">
+            <VCol cols="12" md="6">
+              <div class="text-caption text-medium-emphasis">仅来源有</div>
+              <VChip v-for="name in diffStates[item.id].source_only" :key="name" size="small" class="ma-1" color="warning">{{ name }}</VChip>
+              <span v-if="!diffStates[item.id].source_only.length" class="text-caption">—</span>
+            </VCol>
+            <VCol cols="12" md="6">
+              <div class="text-caption text-medium-emphasis">仅目标有</div>
+              <VChip v-for="name in diffStates[item.id].target_only" :key="name" size="small" class="ma-1" color="info">{{ name }}</VChip>
+              <span v-if="!diffStates[item.id].target_only.length" class="text-caption">—</span>
+            </VCol>
+          </VRow>
+        </div>
+      </VCardText>
+    </VCard>
+
+    <div class="d-flex justify-end ga-2 mt-5">
+      <VBtn variant="text" @click="emit('close')">关闭</VBtn>
+      <VBtn color="primary" variant="flat" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
+    </div>
+  </div>
+</template>

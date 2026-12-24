@@ -20,5 +20,19 @@
       "v1.0.1": "插件名称改为 AI智能识别，作者改为 Piean。",
       "v1.0.0": "首次发布：多模型启用与顺序、全局重试、单请求双源 mediainfo 与 same_media 判断、按原生识别源精确 ID 调用 MP、中文/英文识别元数据、最近记录。"
     }
+  },
+  "P115StrmSync": {
+    "name": "115 STRM同步助手",
+    "description": "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。",
+    "labels": "115,STRM,同步,网盘",
+    "version": "1.0.0",
+    "icon": "P115StrmSync.png",
+    "author": "Piean",
+    "level": 1,
+    "system_version": ">=3.2.12",
+    "plugin_readme": "https://raw.githubusercontent.com/Piean/MoviePilot-Plugins/main/plugins.v3/p115strmsync/README.md",
+    "history": {
+      "v1.0.0": "首次发布：绑定 MP 内置 u115（不单独保存 Cookie）；多同步实例；更新时间游标；115→本地生成 STRM；本地→115 上传后本地变 STRM；同目录字幕/音轨/刮削附件下载；自动刮削；MP整理目标目录事件近实时与 30 分钟定时兜底；目录差异对比。"
+    }
   }
 }

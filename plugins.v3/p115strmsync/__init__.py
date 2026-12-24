@@ -1,0 +1,617 @@
+"""
+115 STRM 同步助手（P115StrmSync）— MoviePilot V3 插件。
+
+绑定 MP 设置 → 存储里的内置 u115 实例，不保存 Cookie。
+按同步实例（115→本地 / 本地→115）增量同步 STRM。
+"""
+from __future__ import annotations
+
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Optional
+
+try:
+    from app.sdk.plugin import _PluginBase
+except ImportError:  # MoviePilot 3.0.x
+    from app.plugins import _PluginBase
+
+try:
+    from app.sdk.logging import logger
+except ImportError:  # 早期 3.x 兼容
+    try:
+        from app.core.log import logger  # type: ignore
+    except ImportError:
+        import logging
+
+        logger = logging.getLogger("P115StrmSync")
+
+try:
+    from app.sdk.events import eventmanager
+except ImportError:  # 测试/旧宿主
+    eventmanager = None
+
+try:
+    from app.schemas.types import EventType
+except ImportError:
+    EventType = None
+
+from .config import (
+    DEFAULT_CRON,
+    DIRECTION_CLOUD_TO_LOCAL,
+    DIRECTION_LOCAL_TO_CLOUD,
+    PluginConfig,
+    SyncInstance,
+    default_config_dict,
+)
+from .directory_diff import compute_directory_diff
+from .mp_events import extract_transfer_targets
+from .mp_storage import MPStorageAdapter, list_storage_instances
+from .state import SyncStateStore
+from .sync_engine import SyncEngine, SyncRunResult, _is_under
+from .strm_format import is_temp_local_name
+
+
+def _event_register(events: Any):
+    def decorator(function: Any) -> Any:
+        if eventmanager is not None and EventType is not None:
+            try:
+                return eventmanager.register(events)(function)
+            except Exception:
+                logger.warning("P115StrmSync 注册 MP 整理事件失败，继续以定时同步运行")
+        return function
+
+    return decorator
+
+
+def _now_iso(now: float) -> str:
+    return datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
+
+
+class P115StrmSync(_PluginBase):
+    plugin_name = "115 STRM同步助手"
+    plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
+    plugin_icon = "P115StrmSync.png"
+    plugin_version = "1.0.0"
+    plugin_author = "Piean"
+    plugin_config_prefix = "p115strmsync_"
+    plugin_order = 10
+    auth_level = 1
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._config = PluginConfig()
+        self._state_store: Optional[SyncStateStore] = None
+        self._running = False
+        self._run_lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._watch_threads: list[threading.Thread] = []
+
+    # ------------------------------------------------------------------ lifecycle
+    def init_plugin(self, config: Optional[dict[str, Any]] = None) -> None:
+        self.stop_service()
+        self._config = PluginConfig.from_dict(config or {})
+        self._stop_event = threading.Event()
+        self._state_store = SyncStateStore(self, logger=logger)
+        self._state_store.prepare(self._config.instances)
+        self._running = bool(self._config.enabled)
+
+        if self._config.enabled:
+            problems = self._config.validation_messages()
+            if problems:
+                logger.warning("P115StrmSync 已启用但存在配置问题：" + "；".join(problems))
+            self._start_watchers(self._config)
+
+    def get_state(self) -> bool:
+        return bool(self._running and self._config.enabled)
+
+    def stop_service(self) -> None:
+        self._stop_event.set()
+        for thread in list(self._watch_threads):
+            try:
+                thread.join(timeout=1.0)
+            except Exception:
+                pass
+        self._watch_threads.clear()
+        self._running = False
+
+    # ------------------------------------------------------------------ metadata
+    @staticmethod
+    def get_render_mode() -> tuple[str, str]:
+        return "vue", "dist/assets"
+
+    @staticmethod
+    def get_page() -> list[dict[str, Any]]:
+        return []
+
+    def get_form(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        return [], self._config.to_dict() if self._config is not None else default_config_dict()
+
+    def get_state_text(self) -> str:
+        return "已启用" if self.get_state() else "未启用"
+
+    # ------------------------------------------------------------------ scheduler
+    def get_service(self) -> Optional[list[dict[str, Any]]]:
+        if not self.get_state():
+            return None
+        if not self._config.enabled_instances():
+            return None
+        try:
+            from apscheduler.triggers.cron import CronTrigger
+        except Exception as exc:  # pragma: no cover
+            logger.error(f"P115StrmSync 无法导入 CronTrigger：{exc}")
+            return None
+        cron = self._config.cron or DEFAULT_CRON
+        try:
+            trigger = CronTrigger.from_crontab(cron)
+        except Exception:
+            logger.warning(f"P115StrmSync cron 表达式无效，回退到默认：{cron} → {DEFAULT_CRON}")
+            trigger = CronTrigger.from_crontab(DEFAULT_CRON)
+        return [
+            {
+                "id": "P115StrmSync_auto_sync",
+                "name": "115 STRM 同步助手定时扫描",
+                "trigger": trigger,
+                "func": self._scheduled_sync,
+                "kwargs": {},
+            }
+        ]
+
+    def _scheduled_sync(self) -> None:
+        if not self.get_state():
+            return
+        for instance in list(self._config.enabled_instances()):
+            try:
+                self._run_instance_by_id(instance.id, trigger="scheduled")
+            except Exception as exc:  # noqa: BLE001
+                logger.error(f"P115StrmSync 定时同步 {instance.name} 异常：{exc}")
+                self._record_unexpected_failure(instance, "scheduled", cursor=0, error=str(exc))
+
+    # ------------------------------------------------------------------ watchers
+    def _start_watchers(self, config: PluginConfig) -> None:
+        local_instances = [
+            item for item in config.enabled_instances()
+            if item.direction == DIRECTION_LOCAL_TO_CLOUD
+        ]
+        if not local_instances:
+            return
+        try:
+            from watchfiles import watch  # noqa: F401
+        except Exception as exc:  # pragma: no cover
+            logger.warning(f"P115StrmSync 未找到 watchfiles，本次运行仅依赖定时扫描：{exc}")
+            return
+        for instance in local_instances:
+            source = Path(instance.source_path).expanduser()
+            if not source.is_dir():
+                logger.warning(f"P115StrmSync 本地监听目录不存在，跳过监听：{instance.source_path}")
+                continue
+            thread = threading.Thread(
+                target=self._watch_loop,
+                args=(instance.id, instance.source_path, self._stop_event),
+                name=f"P115StrmSync-Watch-{instance.id}",
+                daemon=True,
+            )
+            thread.start()
+            self._watch_threads.append(thread)
+
+    def _watch_loop(self, instance_id: str, source_path: str, stop_event: threading.Event) -> None:
+        try:
+            from watchfiles import Change, watch
+            for changes in watch(
+                source_path,
+                recursive=True,
+                stop_event=stop_event,
+                debounce=1600,
+                step=50,
+            ):
+                if stop_event.is_set():
+                    break
+                relevant = False
+                for change, changed_path in changes:
+                    if change not in (Change.added, Change.modified):
+                        continue
+                    changed_name = Path(changed_path).name
+                    if is_temp_local_name(changed_name) or changed_name.lower().endswith(".strm"):
+                        continue
+                    relevant = True
+                    break
+                if relevant:
+                    try:
+                        self._run_instance_by_id(instance_id, trigger="watch")
+                    except Exception as exc:  # noqa: BLE001
+                        logger.error(f"P115StrmSync 本地监听同步异常 {instance_id}：{exc}")
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"P115StrmSync 本地监听线程异常 {source_path}：{exc}")
+
+    # ------------------------------------------------------------------ transfer events
+    @_event_register([EventType.TransferComplete] if EventType is not None else [])
+    def _on_transfer_complete(self, event: Any) -> None:
+        if not self.get_state():
+            return
+        targets = extract_transfer_targets(getattr(event, "event_data", None))
+        if not targets.get("success") or not targets.get("paths"):
+            return
+        event_storage = str(targets.get("storage") or "")
+        paths = list(targets.get("paths") or [])
+        for instance in self._config.enabled_instances():
+            if instance.direction != DIRECTION_CLOUD_TO_LOCAL or not instance.mp_target:
+                continue
+            if not self._storage_matches(event_storage):
+                continue
+            matched = [path for path in paths if _is_under(instance.source_path, path)]
+            if not matched:
+                continue
+            self._spawn_run(instance.id, trigger="mp_event", only_paths=matched)
+
+    def _storage_matches(self, event_storage: str) -> bool:
+        if not event_storage:
+            return False
+        configured = self._config.storage_id or ""
+        if configured and event_storage == configured:
+            return True
+        if not configured and "115" in event_storage:
+            return True
+        try:
+            from app.application.storage import StorageHelper
+            if configured and StorageHelper().is_same_storage(event_storage, configured):
+                return True
+        except Exception:
+            pass
+        return False
+
+    # ------------------------------------------------------------------ API
+    def get_api(self) -> list[dict[str, Any]]:
+        return [
+            {"path": "/overview", "endpoint": self.api_overview, "methods": ["GET"], "auth": "bear", "summary": "获取同步助手总览"},
+            {"path": "/storages", "endpoint": self.api_storages, "methods": ["GET"], "auth": "bear", "summary": "获取 MP 115 存储实例"},
+            {"path": "/run", "endpoint": self.api_run, "methods": ["POST"], "auth": "bear", "summary": "立即同步"},
+            {"path": "/directory_diff", "endpoint": self.api_directory_diff, "methods": ["POST"], "auth": "bear", "summary": "对比同步实例目录差异"},
+            {"path": "/reset_cursor", "endpoint": self.api_reset_cursor, "methods": ["POST"], "auth": "bear", "summary": "重置实例同步游标为 0"},
+            {
+                "path": "/redirect_url",
+                "endpoint": self.api_redirect_url,
+                "methods": ["GET", "HEAD"],
+                "summary": "115 STRM 302 跳转",
+                "description": "使用 MP 内置 u115 存储取直链，不保存 Cookie",
+                "allow_anonymous": True,
+            },
+        ]
+
+    def api_overview(self) -> dict[str, Any]:
+        if self._state_store is None:
+            self._state_store = SyncStateStore(self, logger=logger)
+        self._state_store.prepare(self._config.instances)
+        state = self._state_store.snapshot()
+        runs = list(reversed(state.get("runs") or []))[:20]
+        last_by_instance: dict[str, Any] = {}
+        for run in state.get("runs") or []:  # 旧到新，每次覆盖得到最新
+            if isinstance(run, dict) and run.get("instance_id"):
+                last_by_instance[run["instance_id"]] = run
+        instances: list[dict[str, Any]] = []
+        storage_conf: Optional[dict[str, Any]] = None
+        resolved = ""
+        storage_error = ""
+        try:
+            storages = list_storage_instances()
+            resolved = MPStorageAdapter(self._config.storage_id).resolve_storage_id()
+            selected_id = resolved
+            storage_conf = next((item for item in storages if item.get("id") == selected_id), None)
+            if storage_conf is None:
+                storage_conf = {"id": selected_id, "name": selected_id, "type": "u115"}
+        except Exception as exc:
+            storage_error = str(exc)
+        for item in self._config.instances:
+            data = item.to_dict()
+            data["cursor"] = self._state_store.cursor_for(item)
+            data["last_run"] = last_by_instance.get(item.id)
+            instances.append(data)
+        return {
+            "enabled": self.get_state(),
+            "config_enabled": bool(self._config.enabled),
+            "cron": self._config.cron,
+            "storage": {
+                "configured_id": self._config.storage_id,
+                "resolved_id": resolved,
+                "available": bool(resolved) and not storage_error,
+                "name": (storage_conf or {}).get("name", ""),
+                "type": (storage_conf or {}).get("type", ""),
+                "message": storage_error,
+            },
+            "instances": instances,
+            "runs": runs,
+            "capabilities": {
+                "checkin": False,
+                "checkin_reason": "当前绑定的是 MP 内置 u115（OAuth 开放接口），它不提供 115 签到接口，因此签到开关不可开启。",
+            },
+            "base_url_configured": bool(self._config.moviepilot_address),
+            "validation_messages": self._config.validation_messages(),
+        }
+
+    def api_storages(self) -> dict[str, Any]:
+        items = list_storage_instances()
+        resolved = ""
+        message = ""
+        try:
+            resolved = MPStorageAdapter(self._config.storage_id).resolve_storage_id()
+        except Exception as exc:
+            message = str(exc)
+        return {"items": items, "configured_id": self._config.storage_id, "resolved_id": resolved, "message": message}
+
+    def api_run(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        if not self.get_state():
+            return {"success": False, "message": "插件未启用"}
+        payload = payload if isinstance(payload, dict) else {}
+        requested = str(payload.get("instance_id") or "").strip()
+        targets = [
+            item for item in self._config.enabled_instances()
+            if not requested or item.id == requested
+        ]
+        if not targets:
+            return {"success": False, "message": "没有可同步的启用实例"}
+        for item in targets:
+            self._spawn_run(item.id, trigger="manual")
+        return {"success": True, "message": "已提交后台同步", "started": [item.id for item in targets]}
+
+    def api_reset_cursor(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        payload = payload if isinstance(payload, dict) else {}
+        instance_id = str(payload.get("instance_id") or "").strip()
+        instance = next((item for item in self._config.instances if item.id == instance_id), None)
+        if instance is None:
+            return {"success": False, "message": "同步实例不存在"}
+        if self._state_store is None:
+            self._state_store = SyncStateStore(self, logger=logger)
+        self._state_store.reset_cursor(instance)
+        return {"success": True, "message": "已重置游标为 0，下次同步将从最早重新扫描", "instance_id": instance.id}
+
+    def api_directory_diff(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        payload = payload if isinstance(payload, dict) else {}
+        instance_id = str(payload.get("instance_id") or "").strip()
+        instance = next((item for item in self._config.instances if item.id == instance_id), None)
+        if instance is None:
+            return {"success": False, "message": "同步实例不存在"}
+        try:
+            adapter = MPStorageAdapter(self._config.storage_id)
+            storage_id = adapter.resolve_storage_id()
+            return compute_directory_diff(adapter, storage_id, instance)
+        except Exception as exc:  # noqa: BLE001
+            return {"success": False, "message": f"目录对比失败：{exc}"}
+
+    def api_redirect_url(self, pickcode: str = "", file_name: str = ""):
+        from fastapi.responses import Response, RedirectResponse
+
+        pickcode = str(pickcode or "").strip()
+        if not pickcode or len(pickcode) > 128 or not pickcode.isalnum():
+            return Response(status_code=400, content="无效的 pickcode")
+        try:
+            adapter = MPStorageAdapter(self._config.storage_id)
+            storage_id = adapter.resolve_storage_id()
+            result = adapter.get_stream_url_by_pickcode(storage_id, pickcode)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"P115StrmSync 302 获取直链失败：{exc}")
+            return Response(status_code=502, content="获取 115 播放地址失败")
+        if not result:
+            return Response(status_code=502, content="获取 115 播放地址失败")
+        url, headers = result
+        if not url:
+            return Response(status_code=502, content="获取 115 播放地址失败")
+        response = RedirectResponse(url=str(url), status_code=302)
+        if file_name:
+            try:
+                safe_name = str(file_name).replace('"', "")
+                response.headers["Content-Disposition"] = f'inline; filename="{safe_name}"'
+            except Exception:
+                pass
+        return response
+
+    def api_history(self) -> dict[str, Any]:
+        if self._state_store is None:
+            return {"items": []}
+        return {"items": list(reversed(self._state_store.snapshot().get("runs") or []))[:100]}
+
+    # ------------------------------------------------------------------ execution
+    def _spawn_run(self, instance_id: str, *, trigger: str, only_paths: Optional[list[str]] = None) -> None:
+        thread = threading.Thread(
+            target=self._run_instance_by_id,
+            args=(instance_id, trigger, only_paths),
+            name=f"P115StrmSync-Run-{instance_id}",
+            daemon=True,
+        )
+        thread.start()
+
+    def _base_url(self) -> str:
+        """返回 STRM 默认 URL 的完整 302 地址（根地址自动补插件路由）。"""
+        endpoint = "/api/v1/plugin/P115StrmSync/redirect_url"
+        root = (self._config.moviepilot_address or "").strip().rstrip("/")
+        if not root:
+            try:
+                from app.runtime.settings import get_runtime_setting
+                value = get_runtime_setting("APP_DOMAIN")
+                if value:
+                    root = str(value).strip().rstrip("/")
+            except Exception:
+                pass
+        if not root:
+            try:
+                from app.core.config import settings  # type: ignore
+                value = getattr(settings, "APP_DOMAIN", None)
+                if value:
+                    root = str(value).strip().rstrip("/")
+            except Exception:
+                pass
+        if not root:
+            return ""
+        if "/api/v1/plugin/" in root:
+            return root
+        return root + endpoint
+
+    def _build_engine(self, adapter: Any, config: PluginConfig) -> SyncEngine:
+        return SyncEngine(
+            config,
+            adapter,
+            logger=logger,
+            scrape_callback=self._trigger_scrape,
+            base_url=self._base_url(),
+        )
+
+    def _trigger_scrape(self, *, storage: str, path: str, name: str, extension: str) -> None:
+        from app.schemas.file import FileItem
+        from app.schemas.types import EventType as _EventType
+        from app.sdk.events import eventmanager as _eventmanager
+
+        item = FileItem(
+            storage=storage,
+            path=path,
+            type="file",
+            name=name,
+            basename=Path(name).stem,
+            extension=extension,
+        )
+        _eventmanager.send_event(_EventType.MetadataScrape, {"fileitem": item})
+
+    def _run_instance_by_id(
+        self,
+        instance_id: str,
+        trigger: str = "manual",
+        only_paths: Optional[list[str]] = None,
+    ) -> Optional[SyncRunResult]:
+        with self._run_lock:
+            config = self._config
+            instance = next((item for item in config.instances if item.id == instance_id), None)
+            if instance is None or not instance.enabled:
+                return None
+            if self._state_store is None:
+                self._state_store = SyncStateStore(self, logger=logger)
+            self._state_store.prepare(config.instances)
+            cursor = self._state_store.cursor_for(instance)
+            started = time.time()
+            adapter = MPStorageAdapter(config.storage_id)
+            try:
+                storage_id = adapter.resolve_storage_id()
+            except Exception as exc:
+                result = self._failed_result(instance, trigger, cursor, str(exc), started)
+                self._finish_run(instance, result)
+                return result
+            engine = self._build_engine(adapter, config)
+            try:
+                result = engine.run_instance(
+                    instance,
+                    storage_id=storage_id,
+                    cursor=cursor,
+                    trigger=trigger,
+                    only_paths=only_paths,
+                )
+            except Exception as exc:  # noqa: BLE001 - 引擎意外异常也不能推动游标
+                result = self._failed_result(instance, trigger, cursor, str(exc), started)
+            if result.success and instance.direction == DIRECTION_CLOUD_TO_LOCAL and only_paths is None:
+                self._state_store.set_cursor(instance, result.cursor_after)
+            self._finish_run(instance, result)
+            return result
+
+    @staticmethod
+    def _failed_result(instance: SyncInstance, trigger: str, cursor: int, error: str, started: float) -> SyncRunResult:
+        finished = time.time()
+        return SyncRunResult(
+            instance_id=instance.id,
+            instance_name=instance.name,
+            direction=instance.direction,
+            trigger=trigger,
+            success=False,
+            started_at=_now_iso(started),
+            finished_at=_now_iso(finished),
+            duration_ms=max(0, int((finished - started) * 1000)),
+            cursor_before=cursor,
+            cursor_after=cursor,
+            error=error[:1000],
+        )
+
+    def _record_unexpected_failure(self, instance: SyncInstance, trigger: str, *, cursor: int, error: str) -> None:
+        if self._state_store is None:
+            self._state_store = SyncStateStore(self, logger=logger)
+        result = self._failed_result(instance, trigger, cursor, error, time.time())
+        self._finish_run(instance, result)
+
+    def _finish_run(self, instance: SyncInstance, result: SyncRunResult) -> None:
+        if self._state_store is None:
+            self._state_store = SyncStateStore(self, logger=logger)
+        record = result.to_dict()
+        record["config_start_time"] = int(instance.start_time)
+        self._state_store.append_run(record)
+        try:
+            self._log_result(result)
+        except Exception:
+            pass
+        try:
+            self._notify_result(instance, result)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"P115StrmSync 通知发送失败：{exc}")
+
+    def _log_result(self, result: SyncRunResult) -> None:
+        logger.info(
+            f"P115StrmSync {result.instance_name or result.instance_id} [{result.trigger}] "
+            f"success={result.success} 扫描={result.scanned} 生成STRM={result.media_written} "
+            f"已存在={result.media_unchanged} 附件={result.sidecar_written} 上传={result.uploaded} "
+            f"失败={result.failed} 耗时={result.duration_ms}ms"
+            + (f" 错误={result.error}" if result.error else "")
+        )
+
+    # ------------------------------------------------------------------ notifications
+    @staticmethod
+    def _fmt_time(ts: int) -> str:
+        if not ts:
+            return "0（从最早）"
+        try:
+            return datetime.fromtimestamp(int(ts)).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+        except Exception:
+            return str(ts)
+
+    def _notify_result(self, instance: SyncInstance, result: SyncRunResult) -> None:
+        if not self._config.notify_enabled:
+            return
+        if result.success and not (
+            result.media_written or result.media_unchanged or result.sidecar_written
+            or result.uploaded or result.upload_unchanged or result.scrape_triggered
+        ):
+            return
+        if self._config.notify_language == "en":
+            title = ("115 STRM sync completed: " if result.success else "115 STRM sync failed: ") + result.instance_name
+            lines = [
+                f"Instance: {result.instance_name}",
+                f"Trigger: {result.trigger}",
+                f"Scanned: {result.scanned}",
+                f"New/updated STRM: {result.media_written}, unchanged: {result.media_unchanged}",
+                f"Sidecars downloaded: {result.sidecar_written}, uploads: {result.uploaded}",
+                f"Failed: {result.failed}, skipped: {result.skipped}",
+                f"Duration: {result.duration_ms} ms",
+            ]
+        else:
+            title = ("115 STRM 同步完成：" if result.success else "115 STRM 同步失败：") + result.instance_name
+            lines = [
+                f"实例：{result.instance_name}",
+                f"触发方式：{result.trigger}",
+                f"扫描文件：{result.scanned}",
+                f"生成/更新 STRM：{result.media_written}，已存在：{result.media_unchanged}",
+                f"下载附件：{result.sidecar_written}，上传：{result.uploaded}",
+                f"失败：{result.failed}，跳过：{result.skipped}",
+                f"耗时：{result.duration_ms} ms",
+            ]
+        if result.error:
+            lines.append(("Error: " if self._config.notify_language == "en" else "错误：") + result.error)
+        if result.failures:
+            for failure in result.failures[:3]:
+                lines.append(f"{failure.get('path', '')}: {failure.get('error', '')}")
+        self._post_notification(title, "\n".join(lines[:20]))
+
+    def _post_notification(self, title: str, text: str) -> None:
+        try:
+            from app.schemas.types import MessageType
+        except Exception:
+            try:
+                from app.schemas import MessageType  # type: ignore
+            except Exception:
+                logger.warning("P115StrmSync 无法找到 MessageType，跳过通知")
+                return
+        try:
+            self.post_message(mtype=MessageType.Plugin, title=title, text=text)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"P115StrmSync 调用 MP 通知接口失败：{exc}")

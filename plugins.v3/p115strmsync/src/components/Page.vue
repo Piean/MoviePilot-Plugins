@@ -1,0 +1,343 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+
+const props = defineProps({
+  api: { type: Object, default: () => ({}) },
+  pluginId: { type: String, default: '' },
+  sourcePluginId: { type: String, default: '' },
+})
+
+const loading = ref(false)
+const error = ref('')
+const overview = ref(null)
+const snackbar = reactive({ show: false, message: '', color: 'primary' })
+const diffDialog = reactive({ visible: false, loading: false, error: '', item: null, source_only: [], target_only: [] })
+
+function unwrap(response) {
+  let current = response
+  for (let i = 0; i < 4 && current && typeof current === 'object'; i += 1) {
+    if (current.data && typeof current.data === 'object' && !Array.isArray(current.data)) {
+      const nested = current.data
+      if ('instances' in nested || 'runs' in nested || 'source_only' in nested || 'success' in nested) {
+        current = nested
+        continue
+      }
+    }
+    break
+  }
+  return current
+}
+
+function errorMessage(err) {
+  const data = err?.response?.data || err?.data || err
+  if (data && typeof data === 'object') {
+    const message = data?.data?.message || data.message || data.detail
+    if (message) return String(message)
+  }
+  return err?.message ? String(err.message) : '请求失败'
+}
+
+function toast(message, color = 'primary') {
+  snackbar.message = message
+  snackbar.color = color
+  snackbar.show = true
+}
+
+function formatTime(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString()
+}
+
+function formatTimestamp(seconds) {
+  if (!seconds) return '0（从最早）'
+  const date = new Date(Number(seconds) * 1000)
+  return Number.isNaN(date.getTime()) ? String(seconds) : date.toLocaleString()
+}
+
+function directionLabel(value) {
+  return value === 'local_to_cloud' ? '本地 → 115' : '115 → 本地'
+}
+
+function triggerLabel(value) {
+  if (value === 'scheduled') return '定时'
+  if (value === 'manual') return '手动'
+  if (value === 'mp_event') return 'MP整理事件'
+  if (value === 'watch') return '本地监听'
+  return value || '—'
+}
+
+function enabledCount() {
+  return (overview.value?.instances || []).filter(item => item.enabled).length
+}
+
+function latestRun() {
+  return overview.value?.runs?.[0] || null
+}
+
+function lastRunOf(item) {
+  return item?.last_run || null
+}
+
+function runSummary(run) {
+  if (!run) return '尚未运行'
+  if (run.error) return run.error
+  if (run.failed) return `失败 ${run.failed} 个`
+  return '成功'
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const response = await props.api.get(`plugin/${props.pluginId}/overview`)
+    const data = unwrap(response)
+    overview.value = data && typeof data === 'object' && 'instances' in data ? data : null
+  } catch (err) {
+    console.error(err)
+    error.value = `读取同步状态失败：${errorMessage(err)}`
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+
+async function runInstance(item) {
+  try {
+    const response = await props.api.post(`plugin/${props.pluginId}/run`, { instance_id: item.id })
+    const data = unwrap(response)
+    if (data?.success === false) {
+      toast(String(data.message || '提交同步失败'), 'error')
+      return
+    }
+    toast(`已提交同步：${item.name}`)
+    setTimeout(load, 1500)
+  } catch (err) {
+    toast(errorMessage(err), 'error')
+  }
+}
+
+async function runAll() {
+  try {
+    const response = await props.api.post(`plugin/${props.pluginId}/run`, {})
+    const data = unwrap(response)
+    if (data?.success === false) {
+      toast(String(data.message || '提交同步失败'), 'error')
+      return
+    }
+    toast('已提交全部启用实例同步')
+    setTimeout(load, 1500)
+  } catch (err) {
+    toast(errorMessage(err), 'error')
+  }
+}
+
+async function resetCursor(item) {
+  try {
+    const response = await props.api.post(`plugin/${props.pluginId}/reset_cursor`, { instance_id: item.id })
+    const data = unwrap(response)
+    if (data?.success === false) {
+      toast(String(data.message || '重置失败'), 'error')
+      return
+    }
+    toast(`已重置 ${item.name} 的游标为 0`)
+    await load()
+  } catch (err) {
+    toast(errorMessage(err), 'error')
+  }
+}
+
+async function showDiff(item) {
+  diffDialog.visible = true
+  diffDialog.loading = true
+  diffDialog.error = ''
+  diffDialog.item = item
+  diffDialog.source_only = []
+  diffDialog.target_only = []
+  try {
+    const response = await props.api.post(`plugin/${props.pluginId}/directory_diff`, { instance_id: item.id })
+    const data = unwrap(response)
+    if (!data || data.success === false) {
+      diffDialog.error = String(data?.message || '目录对比失败')
+    } else {
+      diffDialog.source_only = Array.isArray(data.source_only) ? data.source_only : []
+      diffDialog.target_only = Array.isArray(data.target_only) ? data.target_only : []
+    }
+  } catch (err) {
+    diffDialog.error = errorMessage(err)
+  } finally {
+    diffDialog.loading = false
+  }
+}
+</script>
+
+<template>
+  <div class="pa-4">
+    <div class="d-flex align-center flex-wrap ga-2 mb-4">
+      <div>
+        <div class="text-h6">115 STRM 同步助手</div>
+        <div class="text-caption text-medium-emphasis">115 源生成 STRM；本地源上传后变 STRM。仅同步 115，不含媒体服务器。</div>
+      </div>
+      <VSpacer />
+      <VBtn color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="!overview?.enabled" @click="runAll">
+        立即同步全部
+      </VBtn>
+      <VBtn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</VBtn>
+    </div>
+
+    <VAlert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</VAlert>
+
+    <VAlert v-if="overview?.validation_messages?.length" type="warning" variant="tonal" class="mb-4">
+      <div class="font-weight-medium mb-1">配置问题</div>
+      <div v-for="(message, index) in overview.validation_messages" :key="index">• {{ message }}</div>
+    </VAlert>
+
+    <VAlert v-if="overview?.storage?.message" type="warning" variant="tonal" class="mb-4">
+      {{ overview.storage.message }}
+    </VAlert>
+
+    <VRow class="mb-2">
+      <VCol cols="12" sm="4">
+        <VCard :color="overview?.enabled ? 'success' : undefined" variant="tonal" class="pa-3">
+          <div class="text-caption">插件状态</div>
+          <div class="text-h6">{{ overview?.enabled ? '已启用' : '未启用' }}</div>
+        </VCard>
+      </VCol>
+      <VCol cols="12" sm="4">
+        <VCard :color="overview?.storage?.available ? 'success' : 'warning'" variant="tonal" class="pa-3">
+          <div class="text-caption">115 存储（MP 内置 u115）</div>
+          <div class="text-h6">{{ overview?.storage?.available ? (overview.storage.name || overview.storage.resolved_id) : '未连接' }}</div>
+          <div class="text-caption">{{ overview?.storage?.type || '' }}</div>
+        </VCard>
+      </VCol>
+      <VCol cols="12" sm="4">
+        <VCard variant="tonal" class="pa-3">
+          <div class="text-caption">启用实例</div>
+          <div class="text-h6">{{ enabledCount() }}</div>
+          <div class="text-caption">定时：{{ overview?.cron || '—' }}</div>
+        </VCard>
+      </VCol>
+    </VRow>
+
+    <VAlert v-if="overview && !overview.capabilities?.checkin" type="info" variant="tonal" density="compact" class="mb-4">
+      <strong>115 签到不可用：</strong>{{ overview.capabilities.checkin_reason }}
+    </VAlert>
+
+    <div class="text-subtitle-1 font-weight-medium mt-4 mb-2">同步实例</div>
+    <div v-if="!overview?.instances?.length" class="text-body-2 text-medium-emphasis mb-4">暂无同步实例，请先到配置页添加。</div>
+    <VCard v-for="item in overview?.instances || []" :key="item.id" variant="outlined" class="mb-3">
+      <VCardText>
+        <div class="d-flex align-center flex-wrap ga-2">
+          <div class="text-subtitle-1 font-weight-medium">{{ item.name }}</div>
+          <VChip size="small" :color="item.enabled ? 'success' : 'grey'">{{ item.enabled ? '启用' : '禁用' }}</VChip>
+          <VChip size="small" variant="tonal">{{ directionLabel(item.direction) }}</VChip>
+          <VChip v-if="item.mp_target" size="small" color="secondary" variant="tonal">MP整理目标目录</VChip>
+          <VSpacer />
+          <VBtn size="small" color="primary" variant="tonal" :disabled="!item.enabled" @click="runInstance(item)">立即同步</VBtn>
+          <VBtn size="small" variant="tonal" @click="showDiff(item)">目录对比</VBtn>
+          <VBtn v-if="item.direction === 'cloud_to_local'" size="small" variant="text" @click="resetCursor(item)">重置游标</VBtn>
+        </div>
+        <VRow class="mt-2" density="compact">
+          <VCol cols="12" md="3">
+            <div class="text-caption text-medium-emphasis">来源</div>
+            <div class="text-body-2">{{ item.source_path || '—' }}</div>
+          </VCol>
+          <VCol cols="12" md="3">
+            <div class="text-caption text-medium-emphasis">目标</div>
+            <div class="text-body-2">{{ item.target_path || '—' }}</div>
+          </VCol>
+          <VCol v-if="item.direction === 'cloud_to_local'" cols="12" md="3">
+            <div class="text-caption text-medium-emphasis">更新时间游标（成功后自动推进）</div>
+            <div class="text-body-2">{{ formatTimestamp(item.cursor) }}</div>
+          </VCol>
+          <VCol cols="12" md="3">
+            <div class="text-caption text-medium-emphasis">最近运行</div>
+            <div v-if="lastRunOf(item)" class="text-body-2">
+              {{ lastRunOf(item).success ? '成功' : '失败' }} · {{ formatTime(lastRunOf(item).finished_at) }}
+            </div>
+            <div v-if="lastRunOf(item)" class="text-caption" :class="lastRunOf(item).success ? 'text-medium-emphasis' : 'text-error'">
+              {{ runSummary(lastRunOf(item)) }}
+            </div>
+            <div v-else class="text-body-2 text-medium-emphasis">尚未运行</div>
+          </VCol>
+        </VRow>
+      </VCardText>
+    </VCard>
+
+    <div class="text-subtitle-1 font-weight-medium mt-5 mb-2">最近运行</div>
+    <VCard variant="outlined">
+      <div style="overflow-x: auto">
+        <VTable density="compact" class="text-body-2">
+          <thead>
+            <tr>
+              <th>完成时间</th>
+              <th>实例</th>
+              <th>触发</th>
+              <th>结果</th>
+              <th>扫描</th>
+              <th>STRM</th>
+              <th>附件</th>
+              <th>上传</th>
+              <th>失败</th>
+              <th>耗时</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="!overview?.runs?.length">
+              <td colspan="10" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
+            </tr>
+            <tr v-for="(run, index) in overview?.runs || []" :key="`${run.started_at}-${index}`">
+              <td class="text-no-wrap">{{ formatTime(run.finished_at) }}</td>
+              <td>{{ run.instance_name || run.instance_id }}</td>
+              <td>{{ triggerLabel(run.trigger) }}</td>
+              <td>
+                <VChip size="small" :color="run.success ? 'success' : 'error'">{{ run.success ? '成功' : '失败' }}</VChip>
+                <div v-if="run.error || run.failures?.length" class="text-caption text-error" style="max-width: 320px; white-space: pre-wrap">
+                  {{ run.error || run.failures[0]?.error }}
+                </div>
+              </td>
+              <td>{{ run.scanned }}</td>
+              <td>{{ run.media_written }}</td>
+              <td>{{ run.sidecar_written }}</td>
+              <td>{{ run.uploaded }}</td>
+              <td>{{ run.failed }}</td>
+              <td class="text-no-wrap">{{ run.duration_ms }} ms</td>
+            </tr>
+          </tbody>
+        </VTable>
+      </div>
+    </VCard>
+
+    <VDialog v-model="diffDialog.visible" max-width="760">
+      <VCard>
+        <VCardTitle class="text-subtitle-1">目录对比 · {{ diffDialog.item?.name }}</VCardTitle>
+        <VCardText>
+          <div class="text-caption text-medium-emphasis mb-3">只显示两边不一致的下一级文件夹；仅在手动对比时读取目录。</div>
+          <div v-if="diffDialog.loading" class="text-medium-emphasis py-4">正在对比…</div>
+          <VAlert v-else-if="diffDialog.error" type="error" variant="tonal">{{ diffDialog.error }}</VAlert>
+          <div v-else-if="!diffDialog.source_only.length && !diffDialog.target_only.length" class="text-success">无差异</div>
+          <VRow v-else density="compact">
+            <VCol cols="12" md="6">
+              <div class="text-caption text-medium-emphasis mb-1">仅来源有</div>
+              <div v-if="!diffDialog.source_only.length" class="text-body-2 text-medium-emphasis">—</div>
+              <VChip v-for="name in diffDialog.source_only" :key="name" size="small" class="ma-1" color="warning">{{ name }}</VChip>
+            </VCol>
+            <VCol cols="12" md="6">
+              <div class="text-caption text-medium-emphasis mb-1">仅目标有</div>
+              <div v-if="!diffDialog.target_only.length" class="text-body-2 text-medium-emphasis">—</div>
+              <VChip v-for="name in diffDialog.target_only" :key="name" size="small" class="ma-1" color="info">{{ name }}</VChip>
+            </VCol>
+          </VRow>
+        </VCardText>
+        <VCardActions class="justify-end">
+          <VBtn variant="text" @click="diffDialog.visible = false">关闭</VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
+
+    <VSnackbar v-model="snackbar.show" :color="snackbar.color" timeout="3500" location="bottom">
+      {{ snackbar.message }}
+    </VSnackbar>
+  </div>
+</template>
