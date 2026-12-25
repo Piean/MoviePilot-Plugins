@@ -287,12 +287,13 @@ async function showDiff(item) {
               <th>附件</th>
               <th>上传</th>
               <th>失败</th>
+              <th>跳过</th>
               <th>耗时</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!overview?.runs?.length">
-              <td colspan="10" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
+              <td colspan="11" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
             </tr>
             <tr v-for="(run, index) in overview?.runs || []" :key="`${run.started_at}-${index}`">
               <td class="text-no-wrap">{{ formatTime(run.finished_at) }}</td>
@@ -309,6 +310,7 @@ async function showDiff(item) {
               <td>{{ run.sidecar_written }}</td>
               <td>{{ run.uploaded }}</td>
               <td>{{ run.failed }}</td>
+              <td>{{ run.skipped }}</td>
               <td class="text-no-wrap">{{ run.duration_ms }} ms</td>
             </tr>
           </tbody>

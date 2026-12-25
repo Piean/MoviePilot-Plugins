@@ -412,3 +412,21 @@ def test_snapshot_compare_only_added_and_modified():
     assert set(changes["modified"]) == {"/115/Media/b.mkv", "/115/Media/c.mkv"}
     items = [SimpleNamespace(path="/115/Media/a.mkv", size=10, modify_time=100, fileid="f1", type="file")]
     assert snapshot_mod.snapshot_from_items(items)["/115/Media/a.mkv"]["size"] == 10
+
+
+def test_new_path_with_old_utime_can_bypass_cursor():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        adapter = FakeAdapter()
+        # 旧 utime（早于游标 2000），但通过快照/手动明确把它当成新增路径。
+        adapter.add("/115/Media/Moved.mkv", b"moved", 1000)
+        cfg = _cfg(root)
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 3000.0, sleep=lambda _: None)
+        # 普通增量扫描：被游标跳过
+        skipped = _run(engine, cfg, cursor=2000)
+        assert skipped.success and skipped.media_written == 0 and skipped.cursor_skipped == 1
+        # 快照命中/手动：绕过游标后可以生成
+        result = _run(engine, cfg, cursor=2000, only_paths=["/115/Media/Moved.mkv"], bypass_cursor=True, update_cursor=True)
+        assert result.success and result.media_written == 1
+        assert (root / "local/Moved.strm").exists()
+        assert result.cursor_after == 3000

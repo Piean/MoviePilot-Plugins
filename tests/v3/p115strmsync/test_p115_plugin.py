@@ -122,7 +122,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "1.0.2"
+    assert cls.plugin_version == package["version"] == "1.0.3"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -132,7 +132,7 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "1.0.2"
+    assert module.P115StrmSync.plugin_version == "1.0.3"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/reset_cursor", "/redirect_url"} <= paths
@@ -292,6 +292,7 @@ def test_snapshot_incremental_passes_only_changed_paths_and_manual_bypasses_age(
     call = fake_engine.calls[0]
     assert call["only_paths"] == ["/115/Media/b.mkv"]
     assert call["bypass_age_guard"] is True
+    assert call["bypass_cursor"] is True
     assert call["update_cursor"] is True
     assert plugin._state_store.cursor_for(inst) == 2200
     assert "/115/Media/b.mkv" in plugin._snapshot_store.load(inst.id)

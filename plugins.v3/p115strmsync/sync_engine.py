@@ -175,6 +175,8 @@ class SyncRunResult:
     upload_unchanged: int = 0
     skipped: int = 0
     failed: int = 0
+    cursor_skipped: int = 0
+    age_deferred: int = 0
     scrape_triggered: int = 0
     scrape_failed: int = 0
     failures: list[dict[str, str]] = field(default_factory=list)
@@ -386,14 +388,16 @@ class SyncEngine:
                 utime_int = None
             age = started - float(utime_int) if utime_int is not None else float("inf")
 
-            # 对 MP整理目标目录：非事件触发时，过新的文件要留给事件确认，历史文件用年龄兜底。
-            if instance.mp_target and not bypass_cursor and not bypass_age_guard and age < self._mp_grace:
+            # 对 MP整理目标目录：非事件/非手动时，过新的文件要留给事件确认，历史文件用年龄兜底。
+            if instance.mp_target and not bypass_age_guard and age < self._mp_grace:
                 result.skipped += 1
+                result.age_deferred += 1
                 if len(result.deferred) < 10000:
                     result.deferred.append(cloud_path)
                 continue
             if not bypass_cursor and cursor > 0 and (utime_int is None or utime_int < cursor):
                 result.skipped += 1
+                result.cursor_skipped += 1
                 continue
 
             try:

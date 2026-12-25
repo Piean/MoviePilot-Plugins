@@ -77,7 +77,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "1.0.2"
+    plugin_version = "1.0.3"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -615,7 +615,9 @@ class P115StrmSync(_PluginBase):
                 cursor=cursor,
                 trigger=trigger,
                 only_paths=changed_paths,
-                bypass_cursor=False,
+                # 快照已证明这些路径是新增/修改的，不能被旧 utime 游标挡住
+                # （115 里移动/复制进来的文件可能保留旧修改时间）。
+                bypass_cursor=True,
                 bypass_age_guard=bypass_age,
                 update_cursor=True,
             )
@@ -631,7 +633,7 @@ class P115StrmSync(_PluginBase):
             cursor=cursor,
             trigger=trigger,
             only_paths=None,
-            bypass_cursor=False,
+            bypass_cursor=trigger == "manual",
             bypass_age_guard=bypass_age,
             update_cursor=True,
         )
@@ -695,7 +697,8 @@ class P115StrmSync(_PluginBase):
             f"P115StrmSync {result.instance_name or result.instance_id} [{result.trigger}] "
             f"success={result.success} 扫描={result.scanned} 生成STRM={result.media_written} "
             f"已存在={result.media_unchanged} 附件={result.sidecar_written} 上传={result.uploaded} "
-            f"失败={result.failed} 耗时={result.duration_ms}ms"
+            f"失败={result.failed} 跳过={result.skipped}（游标={result.cursor_skipped} 年龄={result.age_deferred}） "
+            f"耗时={result.duration_ms}ms"
             + (f" 错误={result.error}" if result.error else "")
         )
 
