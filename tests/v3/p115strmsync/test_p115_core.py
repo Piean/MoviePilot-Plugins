@@ -122,7 +122,6 @@ def _cfg(root, *, direction="cloud_to_local", mp_target=False, **overrides):
         "enabled": True,
         "notify_enabled": False,
         "storage_id": "u115",
-        "sync_sidecars": True,
         "scrape_enabled": True,
         "moviepilot_address": "http://mp.test/api/v1/plugin/P115StrmSync/redirect_url",
         "instances": [
@@ -159,11 +158,42 @@ def test_config_defaults_paths_and_direction():
     assert a.mp_target is True
     assert b.source_path == "/tmp/src" and b.target_path == "/115/Target"
     assert b.mp_target is False
-    assert cfg.media_extensions and "mkv" in cfg.media_extensions
+    assert "mkv" in cfg.cloud_extensions
+    assert "strm" in cfg.local_extensions and "srt" in cfg.local_extensions
+    assert not (set(cfg.cloud_extensions) & set(cfg.local_extensions))
     assert cfg.url_format == "pickcode"
-    assert cfg.cron == "*/30 * * * *"
     assert cfg.notify_language == "zh"
-    assert config_mod.default_config_dict()["cron"] == "*/30 * * * *"
+    assert "cron" not in config_mod.default_config_dict()
+
+
+def test_extension_lists_are_mutually_exclusive_and_strm_is_fixed():
+    cfg = config_mod.PluginConfig.from_dict({
+        "cloud_extensions": "mkv,strm",
+        "local_extensions": "srt,ass",
+    })
+    assert cfg.local_extensions[0] == "strm"
+    assert any("同时保留" in message for message in cfg.validation_messages())
+    good = config_mod.PluginConfig.from_dict({
+        "cloud_extensions": "mkv,mp4",
+        "local_extensions": "strm,srt,ass",
+    })
+    assert not any("同时保留" in message for message in good.validation_messages())
+    # 旧版四个扩展名配置迁移到两份新列表
+    legacy = config_mod.PluginConfig.from_dict({
+        "media_extensions": "mp4,mkv",
+        "subtitle_extensions": "srt,ass",
+        "audio_extensions": "mka",
+        "metadata_extensions": "nfo",
+    })
+    assert legacy.cloud_extensions == ("mp4", "mkv")
+    assert set(legacy.local_extensions) == {"strm", "srt", "ass", "mka", "nfo"}
+
+    disabled_sidecars = config_mod.PluginConfig.from_dict({
+        "sync_sidecars": False,
+        "media_extensions": "mp4,mkv",
+        "subtitle_extensions": "srt,ass",
+    })
+    assert disabled_sidecars.local_extensions == ("strm",)
 
 
 def test_strm_url_and_filename_formatting():
@@ -430,3 +460,20 @@ def test_new_path_with_old_utime_can_bypass_cursor():
         assert result.success and result.media_written == 1
         assert (root / "local/Moved.strm").exists()
         assert result.cursor_after == 3000
+
+
+def test_local_to_cloud_ignores_local_keep_extensions():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "src"
+        src.mkdir()
+        (src / "Movie.mkv").write_bytes(b"video")
+        (src / "Movie.srt").write_bytes(b"subtitle")
+        adapter = FakeAdapter()
+        cfg = _cfg(root, direction="local_to_cloud")
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 2000.0, sleep=lambda _: None)
+        result = _run(engine, cfg)
+        assert result.success and result.uploaded == 1
+        assert [target for _, target in adapter.uploads] == ["/115/Target/Movie.mkv"]
+        assert (src / "Movie.srt").exists()
+        assert not any(path.endswith(".srt") for path in adapter.cloud)

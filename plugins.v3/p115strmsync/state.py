@@ -7,7 +7,7 @@ import copy
 import json
 import threading
 import time
-from typing import Any
+from typing import Any, Optional
 
 STATE_KEY = "p115strmsync_state"
 RUN_LIMIT = 50
@@ -18,7 +18,7 @@ class SyncStateStore:
         self._plugin = plugin
         self._logger = logger
         self._lock = threading.RLock()
-        self._state: dict[str, Any] = {"cursors": {}, "runs": []}
+        self._state: dict[str, Any] = {"cursors": {}, "runs": [], "next_due": {}}
         self._load()
 
     def _log(self, level: str, message: str) -> None:
@@ -43,9 +43,11 @@ class SyncStateStore:
             raw = {}
         cursors = raw.get("cursors") if isinstance(raw.get("cursors"), dict) else {}
         runs = raw.get("runs") if isinstance(raw.get("runs"), list) else []
+        next_due = raw.get("next_due") if isinstance(raw.get("next_due"), dict) else {}
         self._state = {
             "cursors": copy.deepcopy(cursors),
             "runs": [copy.deepcopy(item) for item in runs if isinstance(item, dict)][-RUN_LIMIT:],
+            "next_due": copy.deepcopy(next_due),
         }
 
     def _save(self) -> None:
@@ -97,6 +99,19 @@ class SyncStateStore:
                 "config_start": int(instance.start_time),
                 "updated_at": int(time.time()),
             }
+            self._save()
+
+    def next_due(self, instance_id: str) -> Optional[float]:
+        with self._lock:
+            value = self._state.get("next_due", {}).get(instance_id)
+            try:
+                return float(value) if value is not None else None
+            except (TypeError, ValueError):
+                return None
+
+    def set_next_due(self, instance_id: str, timestamp: float) -> None:
+        with self._lock:
+            self._state.setdefault("next_due", {})[instance_id] = float(timestamp)
             self._save()
 
     def append_run(self, record: dict[str, Any]) -> None:

@@ -40,7 +40,6 @@ except ImportError:
     EventType = None
 
 from .config import (
-    DEFAULT_CRON,
     DIRECTION_CLOUD_TO_LOCAL,
     DIRECTION_LOCAL_TO_CLOUD,
     PluginConfig,
@@ -73,11 +72,22 @@ def _now_iso(now: float) -> str:
     return datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
 
 
+def adaptive_interval_minutes(file_count: int) -> int:
+    """与 MP app.monitor.snapshot.SnapshotStore.adjust_interval 相同规则。"""
+    if file_count < 100:
+        return 5
+    if file_count < 500:
+        return 10
+    if file_count < 1000:
+        return 15
+    return 30
+
+
 class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "1.0.3"
+    plugin_version = "1.0.4"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -89,7 +99,7 @@ class P115StrmSync(_PluginBase):
         self._state_store: Optional[SyncStateStore] = None
         self._snapshot_store: Optional[SnapshotStore] = None
         self._running = False
-        self._run_lock = threading.RLock()
+        self._run_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._watch_threads: list[threading.Thread] = []
 
@@ -111,6 +121,7 @@ class P115StrmSync(_PluginBase):
             problems = self._config.validation_messages()
             if problems:
                 logger.warning("P115StrmSync 已启用但存在配置问题：" + "；".join(problems))
+            self._ensure_schedule_state()
             self._start_watchers(self._config)
 
     def get_state(self) -> bool:
@@ -143,40 +154,71 @@ class P115StrmSync(_PluginBase):
 
     # ------------------------------------------------------------------ scheduler
     def get_service(self) -> Optional[list[dict[str, Any]]]:
+        """注册一分钟一次的自适应调度检查（不是 115 轮询；只在到期时扫描）。"""
         if not self.get_state():
             return None
-        if not self._config.enabled_instances():
+        if not any(
+            item.direction == DIRECTION_CLOUD_TO_LOCAL
+            for item in self._config.enabled_instances()
+        ):
             return None
         try:
             from apscheduler.triggers.cron import CronTrigger
         except Exception as exc:  # pragma: no cover
             logger.error(f"P115StrmSync 无法导入 CronTrigger：{exc}")
             return None
-        cron = self._config.cron or DEFAULT_CRON
-        try:
-            trigger = CronTrigger.from_crontab(cron)
-        except Exception:
-            logger.warning(f"P115StrmSync cron 表达式无效，回退到默认：{cron} → {DEFAULT_CRON}")
-            trigger = CronTrigger.from_crontab(DEFAULT_CRON)
         return [
             {
-                "id": "P115StrmSync_auto_sync",
-                "name": "115 STRM 同步助手定时扫描",
-                "trigger": trigger,
-                "func": self._scheduled_sync,
+                "id": "P115StrmSync_adaptive_dispatch",
+                "name": "115 STRM 同步助手自适应调度",
+                "trigger": CronTrigger.from_crontab("* * * * *"),
+                "func": self._adaptive_tick,
                 "kwargs": {},
             }
         ]
 
-    def _scheduled_sync(self) -> None:
-        if not self.get_state():
+    def _ensure_schedule_state(self) -> None:
+        if self._state_store is None:
             return
+        now = time.time()
+        for instance in self._config.enabled_instances():
+            if instance.direction != DIRECTION_CLOUD_TO_LOCAL:
+                continue
+            if self._state_store.next_due(instance.id) is None:
+                # 首次安装/新实例：先给 5 分钟初始间隔（无快照时 MP 规则也为 5 分钟）。
+                self._state_store.set_next_due(instance.id, now + 5 * 60)
+
+    def _adaptive_tick(self) -> None:
+        if not self.get_state() or self._state_store is None:
+            return
+        if self._run_lock.locked():
+            return
+        now = time.time()
         for instance in list(self._config.enabled_instances()):
-            try:
-                self._run_instance_by_id(instance.id, trigger="scheduled")
-            except Exception as exc:  # noqa: BLE001
-                logger.error(f"P115StrmSync 定时同步 {instance.name} 异常：{exc}")
-                self._record_unexpected_failure(instance, "scheduled", cursor=0, error=str(exc))
+            if instance.direction != DIRECTION_CLOUD_TO_LOCAL:
+                continue
+            due = self._state_store.next_due(instance.id)
+            if due is None:
+                self._state_store.set_next_due(instance.id, now + 5 * 60)
+                continue
+            if due > now:
+                continue
+            self._run_instance_by_id(instance.id, trigger="scheduled")
+
+    def _update_next_due(self, instance: SyncInstance, result: SyncRunResult, trigger: str) -> None:
+        if self._state_store is None:
+            return
+        if instance.direction != DIRECTION_CLOUD_TO_LOCAL or trigger not in {"scheduled", "manual"}:
+            return
+        file_count = 0
+        if self._snapshot_store is not None:
+            snapshot = self._snapshot_store.load(instance.id)
+            if isinstance(snapshot, dict):
+                file_count = len(snapshot)
+        minutes = adaptive_interval_minutes(file_count)
+        if not result.success:
+            minutes = min(120, minutes * 2)
+        self._state_store.set_next_due(instance.id, time.time() + minutes * 60)
 
     # ------------------------------------------------------------------ watchers
     def _start_watchers(self, config: PluginConfig) -> None:
@@ -316,11 +358,12 @@ class P115StrmSync(_PluginBase):
             data = item.to_dict()
             data["cursor"] = self._state_store.cursor_for(item)
             data["last_run"] = last_by_instance.get(item.id)
+            data["next_run_at"] = self._state_store.next_due(item.id)
             instances.append(data)
         return {
             "enabled": self.get_state(),
             "config_enabled": bool(self._config.enabled),
-            "cron": self._config.cron,
+            "adaptive_policy": "5/10/15/30 分钟（按快照文件数 100/500/1000 分档）",
             "storage": {
                 "configured_id": self._config.storage_id,
                 "resolved_id": resolved,
@@ -559,6 +602,7 @@ class P115StrmSync(_PluginBase):
             except Exception as exc:
                 result = self._failed_result(instance, trigger, cursor, str(exc), started)
                 self._finish_run(instance, result)
+                self._update_next_due(instance, result, trigger)
                 return result
             engine = self._build_engine(adapter, config)
             update_cursor = instance.direction == DIRECTION_CLOUD_TO_LOCAL and trigger in {"scheduled", "manual"}
@@ -584,6 +628,7 @@ class P115StrmSync(_PluginBase):
             if result.success and update_cursor:
                 self._state_store.set_cursor(instance, result.cursor_after)
             self._finish_run(instance, result)
+            self._update_next_due(instance, result, trigger)
             return result
 
     def _run_cloud_with_snapshot(

@@ -5,6 +5,7 @@ import importlib.util
 import json
 import sys
 import tempfile
+import time
 import types
 from enum import Enum
 from pathlib import Path
@@ -122,17 +123,51 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "1.0.3"
+    assert cls.plugin_version == package["version"] == "1.0.4"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
+
+
+
+
+
+
+def test_adaptive_tick_runs_only_due_cloud_instances():
+    module, plugin, _ = make_plugin({
+        "enabled": True,
+        "storage_id": "u115",
+        "instances": [{
+            "id": "i1", "name": "测试", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media", "target_path": "/tmp/strm",
+        }],
+    })
+    calls = []
+    plugin._run_instance_by_id = lambda instance_id, trigger="manual", only_paths=None: calls.append((instance_id, trigger))
+    plugin._state_store.set_next_due("i1", time.time() + 3600)
+    plugin._adaptive_tick()
+    assert calls == []
+    plugin._state_store.set_next_due("i1", time.time() - 1)
+    plugin._adaptive_tick()
+    assert calls == [("i1", "scheduled")]
+
+
+def test_adaptive_interval_follows_mp_thresholds():
+    module, plugin, _ = make_plugin({"enabled": False})
+    assert module.adaptive_interval_minutes(0) == 5
+    assert module.adaptive_interval_minutes(99) == 5
+    assert module.adaptive_interval_minutes(100) == 10
+    assert module.adaptive_interval_minutes(499) == 10
+    assert module.adaptive_interval_minutes(500) == 15
+    assert module.adaptive_interval_minutes(999) == 15
+    assert module.adaptive_interval_minutes(1000) == 30
 
 
 def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "1.0.3"
+    assert module.P115StrmSync.plugin_version == "1.0.4"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/reset_cursor", "/redirect_url"} <= paths
@@ -344,3 +379,37 @@ def test_notification_uses_official_post_message_when_enabled():
     plugin._notify_result(inst, result)
     assert plugin.posted
     assert plugin.posted[0]["title"].startswith("115 STRM 同步完成")
+
+
+def test_service_uses_one_minute_adaptive_dispatch():
+    module, plugin, _ = make_plugin({
+        "enabled": True,
+        "storage_id": "u115",
+        "instances": [{
+            "id": "i1", "name": "测试", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media", "target_path": "/tmp/strm",
+        }],
+    })
+    aps = types.ModuleType("apscheduler")
+    aps.__path__ = []
+    triggers = types.ModuleType("apscheduler.triggers")
+    triggers.__path__ = []
+    cron = types.ModuleType("apscheduler.triggers.cron")
+
+    class CronTrigger:
+        @classmethod
+        def from_crontab(cls, expression):
+            return ("cron", expression)
+
+    cron.CronTrigger = CronTrigger
+    sys.modules["apscheduler"] = aps
+    sys.modules["apscheduler.triggers"] = triggers
+    sys.modules["apscheduler.triggers.cron"] = cron
+    try:
+        services = plugin.get_service()
+        assert services and services[0]["id"] == "P115StrmSync_adaptive_dispatch"
+        assert services[0]["trigger"] == ("cron", "* * * * *")
+        assert services[0]["func"] == plugin._adaptive_tick
+    finally:
+        for key in ["apscheduler.triggers.cron", "apscheduler.triggers", "apscheduler"]:
+            sys.modules.pop(key, None)

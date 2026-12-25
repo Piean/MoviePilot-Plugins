@@ -22,6 +22,22 @@ const urlFormatOptions = [
   { title: 'pickcode（默认，不带文件名）', value: 'pickcode' },
   { title: 'pickname（追加 file_name）', value: 'pickname' },
 ]
+const DEFAULT_CLOUD_EXTENSIONS = 'mp4,mkv,ts,iso,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,tp,f4v'
+const DEFAULT_LOCAL_ATTACHMENT_EXTENSIONS = 'srt,ass,ssa,sub,idx,sup,vtt,mka,flac,ac3,dts,aac,opus,nfo,xml,jpg,jpeg,png,webp'
+const FIXED_LOCAL_EXTENSION = 'strm'
+const defaultCloudOptions = DEFAULT_CLOUD_EXTENSIONS.split(',')
+const defaultLocalOptions = DEFAULT_LOCAL_ATTACHMENT_EXTENSIONS.split(',')
+
+function parseExtensionList(value, fallback = '') {
+  const source = Array.isArray(value) ? value : typeof value === 'string' ? value : fallback
+  const parts = Array.isArray(source) ? source : String(source).replace(/\n/g, ',').split(',')
+  const result = []
+  for (const part of parts) {
+    const ext = String(part || '').trim().toLowerCase().replace(/^\.+/, '')
+    if (ext && !result.includes(ext)) result.push(ext)
+  }
+  return result
+}
 
 let sequence = 0
 function nextId() {
@@ -67,13 +83,10 @@ function normalizeConfig(raw) {
     notify_enabled: Boolean(value.notify_enabled),
     notify_language: value.notify_language === 'en' ? 'en' : 'zh',
     storage_id: typeof value.storage_id === 'string' ? value.storage_id : '',
-    cron: typeof value.cron === 'string' && value.cron ? value.cron : '*/30 * * * *',
     scrape_enabled: Boolean(value.scrape_enabled),
-    sync_sidecars: Boolean(value.sync_sidecars),
-    media_extensions: typeof value.media_extensions === 'string' ? value.media_extensions : 'mp4,mkv,ts,iso,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,tp,f4v',
-    subtitle_extensions: typeof value.subtitle_extensions === 'string' ? value.subtitle_extensions : 'srt,ass,ssa,sub,idx,sup,vtt',
-    audio_extensions: typeof value.audio_extensions === 'string' ? value.audio_extensions : 'mka,flac,ac3,dts,aac,opus',
-    metadata_extensions: typeof value.metadata_extensions === 'string' ? value.metadata_extensions : 'nfo,xml,jpg,jpeg,png,webp',
+    cloud_extensions: parseExtensionList(value.cloud_extensions, DEFAULT_CLOUD_EXTENSIONS),
+    local_extensions: parseExtensionList(value.local_extensions, `${FIXED_LOCAL_EXTENSION},${DEFAULT_LOCAL_ATTACHMENT_EXTENSIONS}`)
+      .filter(ext => ext !== FIXED_LOCAL_EXTENSION),
     blacklist: typeof value.blacklist === 'string' ? value.blacklist : '',
     min_file_size: Number.isFinite(Number(value.min_file_size)) ? Math.max(0, Math.trunc(Number(value.min_file_size))) : 0,
     url_format: value.url_format === 'pickname' ? 'pickname' : 'pickcode',
@@ -91,6 +104,7 @@ function normalizeConfig(raw) {
 
 const config = reactive(normalizeConfig(props.initialConfig))
 const errors = reactive({})
+const extensionError = ref('')
 const storageItems = ref([])
 const storageLoading = ref(false)
 const storageError = ref('')
@@ -241,7 +255,19 @@ function moveInstance(index, offset) {
 
 function validateConfig() {
   Object.keys(errors).forEach(key => delete errors[key])
+  extensionError.value = ''
   let valid = true
+  const cloudExtensions = parseExtensionList(config.cloud_extensions)
+  const localExtensions = parseExtensionList(config.local_extensions).filter(ext => ext !== FIXED_LOCAL_EXTENSION)
+  const localAll = [FIXED_LOCAL_EXTENSION, ...localExtensions]
+  const overlap = cloudExtensions.filter(ext => localAll.includes(ext))
+  if (!cloudExtensions.length) {
+    extensionError.value = '“保留在 115 的文件类型”不能为空。'
+    valid = false
+  } else if (overlap.length) {
+    extensionError.value = `同一个扩展名不能同时保留在 115 和本地：${overlap.join(', ')}。strm 固定保留在本地，不能再加入 115 列表。`
+    valid = false
+  }
   for (const item of config.instances) {
     if (!item.enabled) continue
     const messages = []
@@ -262,18 +288,16 @@ function validateConfig() {
 
 function save() {
   if (!validateConfig()) return
+  const cloudExtensions = parseExtensionList(config.cloud_extensions)
+  const localExtensions = parseExtensionList(config.local_extensions).filter(ext => ext !== FIXED_LOCAL_EXTENSION)
   emit('save', {
     enabled: Boolean(config.enabled),
     notify_enabled: Boolean(config.notify_enabled),
     notify_language: config.notify_language,
     storage_id: config.storage_id,
-    cron: String(config.cron || '*/30 * * * *').trim() || '*/30 * * * *',
     scrape_enabled: Boolean(config.scrape_enabled),
-    sync_sidecars: Boolean(config.sync_sidecars),
-    media_extensions: String(config.media_extensions || ''),
-    subtitle_extensions: String(config.subtitle_extensions || ''),
-    audio_extensions: String(config.audio_extensions || ''),
-    metadata_extensions: String(config.metadata_extensions || ''),
+    cloud_extensions: cloudExtensions.join(','),
+    local_extensions: [FIXED_LOCAL_EXTENSION, ...localExtensions].join(','),
     blacklist: String(config.blacklist || ''),
     min_file_size: Number(config.min_file_size || 0),
     url_format: config.url_format,
@@ -342,17 +366,18 @@ async function compareDirectory(item) {
 </script>
 
 <template>
-  <div class="pa-5">
-    <div class="text-h6 mb-1">115 STRM同步助手</div>
-    <div class="text-body-2 text-medium-emphasis mb-4">
-      115 源同步生成 STRM；本地源上传 115 后本地生成 STRM。所有同步实例共用本页 STRM 设置。
+  <div class="pa-4">
+    <div class="d-flex align-center flex-wrap ga-2 mb-3">
+      <VIcon icon="mdi-folder-sync-outline" color="primary" size="26" />
+      <div class="text-h6">115 STRM同步助手</div>
+      <span class="text-caption text-medium-emphasis">115 → 本地生成 STRM；本地 → 115 上传后变 STRM</span>
     </div>
 
     <VCard variant="tonal" class="mb-4">
       <VCardText>
         <div class="text-subtitle-1 font-weight-medium mb-2">基础设置</div>
         <VSwitch v-model="config.enabled" color="primary" label="启用插件" />
-        <VRow class="mt-2" density="comfortable">
+        <VRow class="mt-2" density="compact">
           <VCol cols="12" md="4">
             <VSwitch v-model="config.notify_enabled" color="primary" label="通知开关" hide-details="auto" />
           </VCol>
@@ -363,7 +388,7 @@ async function compareDirectory(item) {
               item-title="title"
               item-value="value"
               label="通知语言"
-              density="comfortable"
+              density="compact"
               hide-details="auto"
             />
           </VCol>
@@ -386,7 +411,7 @@ async function compareDirectory(item) {
           item-title="title"
           item-value="value"
           label="内置 u115 存储实例（不填则使用第一个）"
-          density="comfortable"
+          density="compact"
           :loading="storageLoading"
           :menu-props="{ maxHeight: 320 }"
           hide-details="auto"
@@ -402,33 +427,61 @@ async function compareDirectory(item) {
 
     <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="text-subtitle-1 font-weight-medium mb-2">STRM 同步设置（全局，所有实例共用）</div>
-        <VRow density="comfortable">
+        <div class="d-flex align-center flex-wrap ga-2 mb-2">
+          <VIcon icon="mdi-tune-variant" color="primary" size="20" />
+          <span class="text-subtitle-1 font-weight-medium">STRM 同步设置</span>
+          <span class="text-caption text-medium-emphasis">全局，所有实例共用</span>
+        </div>
+        <VAlert type="info" variant="tonal" density="compact" class="mb-3">
+          115 普通源自动扫描间隔按快照文件数自适应：5 / 10 / 15 / 30 分钟（<100 / <500 / <1000 / ≥1000 个文件）；MP 整理事件或本地监听触发时不等待间隔。
+        </VAlert>
+
+        <div class="text-subtitle-2 font-weight-medium mb-1">扩展名与保留位置</div>
+        <div class="text-caption text-medium-emphasis mb-2">
+          同一扩展名不能同时出现在两份列表中。.strm 固定保留在本地，不能再加入 115 列表。
+        </div>
+        <VRow density="compact">
           <VCol cols="12" md="6">
-            <VTextField
-              v-model="config.cron"
-              label="定时扫描 cron"
-              placeholder="*/30 * * * *"
-              density="comfortable"
+            <div class="text-body-2 font-weight-medium mb-1">保留在 115 的文件类型 <span class="text-caption text-medium-emphasis">默认媒体文件</span></div>
+            <VCombobox
+              v-model="config.cloud_extensions"
+              :items="defaultCloudOptions"
+              multiple
+              chips
+              closable-chips
+              label="例如 mp4, mkv, iso"
+              density="compact"
               hide-details="auto"
-              hint="默认每 30 分钟；115 源未开启 MP 整理事件时只靠它和手动同步"
+              :delimiters="[',', ' ']"
+              @update:model-value="extensionError = ''"
             />
           </VCol>
-          <VCol cols="6" md="3">
-            <VSwitch v-model="config.scrape_enabled" color="primary" label="自动刮削" density="compact" hide-details="auto" />
-          </VCol>
-          <VCol cols="6" md="3">
-            <VSwitch v-model="config.sync_sidecars" color="primary" label="同步同目录附件" density="compact" hide-details="auto" />
-          </VCol>
-          <VCol cols="12">
-            <VTextField
-              v-model="config.moviepilot_address"
-              label="MoviePilot 根地址（留空自动取 MP 设置）"
-              placeholder="http://mp.example.com"
-              hint="插件会自动补 /api/v1/plugin/P115StrmSync/redirect_url；若填写完整路径则原样使用"
-              density="comfortable"
+          <VCol cols="12" md="6">
+            <div class="d-flex align-center flex-wrap ga-2 mb-1">
+              <span class="text-body-2 font-weight-medium">保留在本地存储的文件类型</span>
+              <VChip size="x-small" color="primary" variant="tonal" label>.strm（固定）</VChip>
+            </div>
+            <VCombobox
+              v-model="config.local_extensions"
+              :items="defaultLocalOptions"
+              multiple
+              chips
+              closable-chips
+              label="字幕 / 音轨 / 刮削附件"
+              density="compact"
               hide-details="auto"
+              :delimiters="[',', ' ']"
+              @update:model-value="extensionError = ''"
             />
+          </VCol>
+          <VCol v-if="extensionError" cols="12">
+            <VAlert type="error" variant="tonal" density="compact">{{ extensionError }}</VAlert>
+          </VCol>
+          <VCol cols="12" md="4">
+            <VTextField v-model="config.min_file_size" type="number" label="最小媒体文件（字节，0=不限）" density="compact" hide-details="auto" />
+          </VCol>
+          <VCol cols="12" md="8">
+            <VTextField v-model="config.blacklist" label="文件名黑名单（换行分隔）" density="compact" hide-details="auto" />
           </VCol>
           <VCol cols="12" md="6">
             <VSelect
@@ -437,60 +490,56 @@ async function compareDirectory(item) {
               item-title="title"
               item-value="value"
               label="默认 STRM URL 格式"
-              density="comfortable"
+              density="compact"
               hide-details="auto"
             />
           </VCol>
           <VCol cols="12" md="6">
-            <VSwitch v-model="config.url_encode" color="primary" label="URL 编码（pickname 的 file_name）" hide-details="auto" />
+            <div class="d-flex align-center flex-wrap ga-4" style="min-height: 40px">
+              <VSwitch v-model="config.url_encode" color="primary" label="URL 编码" density="compact" hide-details="auto" />
+              <VSwitch v-model="config.scrape_enabled" color="primary" label="自动刮削" density="compact" hide-details="auto" />
+            </div>
           </VCol>
           <VCol cols="12">
-            <div class="text-subtitle-2 mt-2">媒体与附件过滤</div>
-          </VCol>
-          <VCol cols="12" md="6">
-            <VTextField v-model="config.media_extensions" label="媒体扩展名（逗号分隔）" density="comfortable" hide-details="auto" />
-          </VCol>
-          <VCol cols="12" md="6">
-            <VTextField v-model="config.min_file_size" type="number" label="最小媒体文件大小（字节，0=不限制）" density="comfortable" hide-details="auto" />
-          </VCol>
-          <VCol cols="12" md="4">
-            <VTextField v-model="config.subtitle_extensions" label="字幕扩展名" density="comfortable" hide-details="auto" />
-          </VCol>
-          <VCol cols="12" md="4">
-            <VTextField v-model="config.audio_extensions" label="音轨扩展名" density="comfortable" hide-details="auto" />
-          </VCol>
-          <VCol cols="12" md="4">
-            <VTextField v-model="config.metadata_extensions" label="刮削附件扩展名" density="comfortable" hide-details="auto" />
-          </VCol>
-          <VCol cols="12">
-            <VTextarea v-model="config.blacklist" label="文件名黑名单（每行一个关键词）" rows="2" auto-grow density="comfortable" hide-details="auto" />
+            <VTextField
+              v-model="config.moviepilot_address"
+              label="MoviePilot 根地址（留空自动取 MP 设置）"
+              placeholder="http://mp.example.com"
+              density="compact"
+              hide-details="auto"
+            />
           </VCol>
         </VRow>
 
-        <div class="text-subtitle-2 mt-4 mb-1">自定义 URL / 文件名模板</div>
-        <div class="text-caption text-medium-emphasis mb-2">
-          URL 模板变量：base_url、pickcode、file_name、file_path、file_id；文件名模板变量：file_name、file_path、file_stem、file_suffix、file_id、ext。支持过滤器 upper、lower、urlencode、path_encode、sanitize。
-        </div>
-        <VRow density="comfortable">
-          <VCol cols="12" md="6">
-            <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
-          </VCol>
-          <VCol cols="12" md="6">
-            <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
-          </VCol>
-          <VCol v-if="config.url_template_enabled" cols="12" md="6">
-            <VTextarea v-model="config.url_template" label="URL 基础模板（Jinja2 或 {{ 变量 | 过滤器 }}）" rows="2" auto-grow density="comfortable" hide-details="auto" />
-          </VCol>
-          <VCol v-if="config.url_template_enabled" cols="12" md="6">
-            <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext1,ext2 => template）" rows="2" auto-grow density="comfortable" hide-details="auto" />
-          </VCol>
-          <VCol v-if="config.filename_template_enabled" cols="12" md="6">
-            <VTextarea v-model="config.filename_template" label="文件名基础模板" rows="2" auto-grow density="comfortable" hide-details="auto" />
-          </VCol>
-          <VCol v-if="config.filename_template_enabled" cols="12" md="6">
-            <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext1,ext2 => template）" rows="2" auto-grow density="comfortable" hide-details="auto" />
-          </VCol>
-        </VRow>
+        <VExpansionPanels variant="accordion" flat density="compact" class="mt-2">
+          <VExpansionPanel title="自定义 URL / 文件名模板">
+            <VExpansionPanelText>
+              <div class="text-caption text-medium-emphasis mb-2">
+                URL 模板变量：base_url、pickcode、file_name、file_path、file_id；文件名模板变量：file_name、file_path、file_stem、file_suffix、file_id、ext。支持过滤器 upper、lower、urlencode、path_encode、sanitize。
+              </div>
+              <VRow density="compact">
+                <VCol cols="12" md="6">
+                  <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
+                </VCol>
+                <VCol cols="12" md="6">
+                  <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
+                </VCol>
+                <VCol v-if="config.url_template_enabled" cols="12" md="6">
+                  <VTextarea v-model="config.url_template" label="URL 基础模板（Jinja2 或 {{ 变量 | 过滤器 }}）" rows="2" auto-grow density="compact" hide-details="auto" />
+                </VCol>
+                <VCol v-if="config.url_template_enabled" cols="12" md="6">
+                  <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext1,ext2 => template）" rows="2" auto-grow density="compact" hide-details="auto" />
+                </VCol>
+                <VCol v-if="config.filename_template_enabled" cols="12" md="6">
+                  <VTextarea v-model="config.filename_template" label="文件名基础模板" rows="2" auto-grow density="compact" hide-details="auto" />
+                </VCol>
+                <VCol v-if="config.filename_template_enabled" cols="12" md="6">
+                  <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext1,ext2 => template）" rows="2" auto-grow density="compact" hide-details="auto" />
+                </VCol>
+              </VRow>
+            </VExpansionPanelText>
+          </VExpansionPanel>
+        </VExpansionPanels>
       </VCardText>
     </VCard>
 
@@ -526,7 +575,7 @@ async function compareDirectory(item) {
           <VBtn size="small" variant="text" color="error" @click="removeInstance(index)">删除</VBtn>
         </div>
 
-        <VRow density="comfortable">
+        <VRow density="compact">
           <VCol cols="12" md="6">
             <VSelect
               v-model="item.direction"
@@ -534,7 +583,7 @@ async function compareDirectory(item) {
               item-title="title"
               item-value="value"
               label="同步方向"
-              density="comfortable"
+              density="compact"
               hide-details="auto"
               @update:model-value="onDirectionChange(item)"
             />
@@ -543,7 +592,7 @@ async function compareDirectory(item) {
             <VTextField
               type="datetime-local"
               label="起始更新时间（留空=从最早/全量）"
-              density="comfortable"
+              density="compact"
               hide-details="auto"
               :model-value="tsToInput(item.start_time)"
               @update:model-value="value => setStartTime(item, value)"
@@ -555,7 +604,7 @@ async function compareDirectory(item) {
               :label="item.direction === 'cloud_to_local' ? '115 来源文件夹' : '本地来源文件夹'"
               placeholder="点击选择文件夹"
               readonly
-              density="comfortable"
+              density="compact"
               hide-details="auto"
               @click="openDirPicker(item, 'source_path')"
             >
@@ -576,7 +625,7 @@ async function compareDirectory(item) {
               :label="item.direction === 'cloud_to_local' ? '本地目标文件夹' : '115 目标文件夹'"
               placeholder="点击选择文件夹"
               readonly
-              density="comfortable"
+              density="compact"
               hide-details="auto"
               @click="openDirPicker(item, 'target_path')"
             >

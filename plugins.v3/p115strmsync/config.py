@@ -10,15 +10,13 @@ from typing import Any
 DIRECTION_CLOUD_TO_LOCAL = "cloud_to_local"
 DIRECTION_LOCAL_TO_CLOUD = "local_to_cloud"
 VALID_DIRECTIONS = (DIRECTION_CLOUD_TO_LOCAL, DIRECTION_LOCAL_TO_CLOUD)
-DEFAULT_CRON = "*/30 * * * *"
 DEFAULT_LANGUAGE = "zh"
 MAX_INSTANCES = 50
 DEFAULT_MEDIA_EXT = (
     "mp4,mkv,ts,iso,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,tp,f4v"
 )
-DEFAULT_SUBTITLE_EXT = "srt,ass,ssa,sub,idx,sup,vtt"
-DEFAULT_AUDIO_EXT = "mka,flac,ac3,dts,aac,opus"
-DEFAULT_METADATA_EXT = "nfo,xml,jpg,jpeg,png,webp"
+DEFAULT_LOCAL_EXT = "strm,srt,ass,ssa,sub,idx,sup,vtt,mka,flac,ac3,dts,aac,opus,nfo,xml,jpg,jpeg,png,webp"
+FIXED_LOCAL_EXT = "strm"
 DEFAULT_BLACKLIST: tuple[str, ...] = ()
 TEMPLATE_DEFAULT_MEDIA_EXT = frozenset("mp4,mkv,ts,iso,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,strm,tp,f4v".split(","))
 
@@ -187,14 +185,12 @@ class PluginConfig:
     notify_enabled: bool = False
     notify_language: str = DEFAULT_LANGUAGE
     storage_id: str = ""
-    cron: str = DEFAULT_CRON
 
     scrape_enabled: bool = False
-    sync_sidecars: bool = False
-    media_extensions: tuple[str, ...] = split_extensions(DEFAULT_MEDIA_EXT)
-    subtitle_extensions: tuple[str, ...] = split_extensions(DEFAULT_SUBTITLE_EXT)
-    audio_extensions: tuple[str, ...] = split_extensions(DEFAULT_AUDIO_EXT)
-    metadata_extensions: tuple[str, ...] = split_extensions(DEFAULT_METADATA_EXT)
+    # 115 保留的文件类型（云→本地时生成 STRM；本地→115 时上传）
+    cloud_extensions: tuple[str, ...] = split_extensions(DEFAULT_MEDIA_EXT)
+    # 本地保留的文件类型（strm 固定；其余作为同目录附件下载，不参与上传回环）
+    local_extensions: tuple[str, ...] = split_extensions(DEFAULT_LOCAL_EXT)
     blacklist: tuple[str, ...] = DEFAULT_BLACKLIST
     min_file_size: int = 0
 
@@ -224,18 +220,35 @@ class PluginConfig:
         url_format = clean_text(raw.get("url_format")) or "pickcode"
         if url_format not in {"pickcode", "pickname"}:
             url_format = "pickcode"
+        if "cloud_extensions" in raw:
+            cloud_extensions = split_extensions(raw.get("cloud_extensions"), DEFAULT_MEDIA_EXT)
+        else:
+            cloud_extensions = split_extensions(raw.get("media_extensions"), DEFAULT_MEDIA_EXT)
+        if "local_extensions" in raw:
+            local_extensions = split_extensions(raw.get("local_extensions"), DEFAULT_LOCAL_EXT)
+        elif "sync_sidecars" in raw and not as_bool(raw.get("sync_sidecars"), False):
+            # 旧版关闭了附件同步：迁移时只保留固定的 strm，不要擅自开始下载附件。
+            local_extensions = (FIXED_LOCAL_EXT,)
+        else:
+            legacy_local = [
+                *split_extensions(raw.get("subtitle_extensions")),
+                *split_extensions(raw.get("audio_extensions")),
+                *split_extensions(raw.get("metadata_extensions")),
+            ]
+            if legacy_local:
+                local_extensions = tuple(["strm", *[ext for ext in legacy_local if ext != "strm"]])
+            else:
+                local_extensions = split_extensions(DEFAULT_LOCAL_EXT)
+        if FIXED_LOCAL_EXT not in local_extensions:
+            local_extensions = (FIXED_LOCAL_EXT, *local_extensions)
         return cls(
             enabled=as_bool(raw.get("enabled"), False),
             notify_enabled=as_bool(raw.get("notify_enabled"), False),
             notify_language=language,
             storage_id=clean_text(raw.get("storage_id")),
-            cron=clean_text(raw.get("cron")) or DEFAULT_CRON,
             scrape_enabled=as_bool(raw.get("scrape_enabled"), False),
-            sync_sidecars=as_bool(raw.get("sync_sidecars"), False),
-            media_extensions=split_extensions(raw.get("media_extensions"), DEFAULT_MEDIA_EXT),
-            subtitle_extensions=split_extensions(raw.get("subtitle_extensions"), DEFAULT_SUBTITLE_EXT),
-            audio_extensions=split_extensions(raw.get("audio_extensions"), DEFAULT_AUDIO_EXT),
-            metadata_extensions=split_extensions(raw.get("metadata_extensions"), DEFAULT_METADATA_EXT),
+            cloud_extensions=cloud_extensions,
+            local_extensions=local_extensions,
             blacklist=split_lines(raw.get("blacklist")),
             min_file_size=max(0, as_int(raw.get("min_file_size"), 0)),
             url_format=url_format,
@@ -256,13 +269,9 @@ class PluginConfig:
             "notify_enabled": bool(self.notify_enabled),
             "notify_language": self.notify_language,
             "storage_id": self.storage_id,
-            "cron": self.cron,
             "scrape_enabled": bool(self.scrape_enabled),
-            "sync_sidecars": bool(self.sync_sidecars),
-            "media_extensions": ",".join(self.media_extensions),
-            "subtitle_extensions": ",".join(self.subtitle_extensions),
-            "audio_extensions": ",".join(self.audio_extensions),
-            "metadata_extensions": ",".join(self.metadata_extensions),
+            "cloud_extensions": ",".join(self.cloud_extensions),
+            "local_extensions": ",".join(self.local_extensions),
             "blacklist": "\n".join(self.blacklist),
             "min_file_size": int(self.min_file_size),
             "url_format": self.url_format,
@@ -295,6 +304,17 @@ class PluginConfig:
                     messages.append(f"{instance.name}：{error}")
         if len(self.instances) > MAX_INSTANCES:
             messages.append(f"同步实例最多 {MAX_INSTANCES} 个")
+        cloud = {ext.lower() for ext in self.cloud_extensions}
+        local = {ext.lower() for ext in self.local_extensions}
+        overlap = sorted(cloud & local)
+        if overlap:
+            messages.append(
+                "扩展名不能同时保留在 115 和本地：" + ", ".join(overlap)
+            )
+        if not cloud:
+            messages.append("115 保留的文件类型不能为空")
+        if "strm" not in local:
+            messages.append("本地保留的文件类型必须包含 strm")
         return messages
 
 

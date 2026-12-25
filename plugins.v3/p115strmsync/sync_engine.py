@@ -114,13 +114,15 @@ def _blacklisted(name: str, blacklist: tuple[str, ...]) -> bool:
 
 
 def _sidecar_extension_set(config: PluginConfig) -> set[str]:
-    return set(config.subtitle_extensions) | set(config.audio_extensions) | set(config.metadata_extensions)
+    """本地保留但非 strm 的类型（附件）；strm 是固定生成的目标类型。"""
+    return {ext for ext in config.local_extensions if ext != "strm"}
 
 
 def _local_media_candidates(
     root: Path,
     *,
     media_ext: set[str],
+    blocked_ext: set[str],
     blacklist: tuple[str, ...],
     min_size: int,
 ) -> dict[Path, tuple[int, int]]:
@@ -139,6 +141,8 @@ def _local_media_candidates(
             if path.is_symlink() or not path.is_file():
                 continue
             if name.lower().endswith(".strm"):
+                continue
+            if Path(name).suffix.lower().lstrip(".") in blocked_ext:
                 continue
             if classify_file(name, media_ext=media_ext, sidecar_ext=set()) != "media":
                 continue
@@ -347,7 +351,7 @@ class SyncEngine:
         bypass_age_guard: bool = False,
     ) -> None:
         cfg = self._config
-        media_ext = set(cfg.media_extensions)
+        media_ext = set(cfg.cloud_extensions)
         sidecar_ext = _sidecar_extension_set(cfg)
         candidates, scanned = self._collect_cloud_candidates(instance, storage_id, only_paths)
         result.scanned = scanned
@@ -378,7 +382,7 @@ class SyncEngine:
             if not relative or is_temp_cloud_path(cloud_path) or is_temp_local_name(name):
                 result.skipped += 1
                 continue
-            file_type = classify_file(name, media_ext=media_ext, sidecar_ext=sidecar_ext if cfg.sync_sidecars else set())
+            file_type = classify_file(name, media_ext=media_ext, sidecar_ext=sidecar_ext)
             if not file_type:
                 continue
             utime = _get(item, "modify_time")
@@ -518,10 +522,11 @@ class SyncEngine:
     ) -> None:
         cfg = self._config
         root = Path(instance.source_path).expanduser().resolve()
-        media_ext = set(cfg.media_extensions)
+        media_ext = set(cfg.cloud_extensions)
         candidates = _local_media_candidates(
             root,
             media_ext=media_ext,
+            blocked_ext=set(cfg.local_extensions),
             blacklist=cfg.blacklist,
             min_size=cfg.min_file_size,
         )

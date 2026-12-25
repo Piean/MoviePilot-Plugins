@@ -78,6 +78,15 @@ function enabledCount() {
   return (overview.value?.instances || []).filter(item => item.enabled).length
 }
 
+function nextScheduledTime() {
+  const candidates = (overview.value?.instances || [])
+    .filter(item => item.enabled && item.direction === 'cloud_to_local' && item.next_run_at)
+    .map(item => Number(item.next_run_at))
+    .filter(value => Number.isFinite(value))
+    .sort((a, b) => a - b)
+  return candidates.length ? candidates[0] : null
+}
+
 function latestRun() {
   return overview.value?.runs?.[0] || null
 }
@@ -205,24 +214,31 @@ async function showDiff(item) {
     </VAlert>
 
     <VRow class="mb-2">
-      <VCol cols="12" sm="4">
+      <VCol cols="12" sm="6" md="3">
         <VCard :color="overview?.enabled ? 'success' : undefined" variant="tonal" class="pa-3">
           <div class="text-caption">插件状态</div>
           <div class="text-h6">{{ overview?.enabled ? '已启用' : '未启用' }}</div>
         </VCard>
       </VCol>
-      <VCol cols="12" sm="4">
+      <VCol cols="12" sm="6" md="3">
         <VCard :color="overview?.storage?.available ? 'success' : 'warning'" variant="tonal" class="pa-3">
           <div class="text-caption">115 存储（MP 内置 u115）</div>
           <div class="text-h6">{{ overview?.storage?.available ? (overview.storage.name || overview.storage.resolved_id) : '未连接' }}</div>
           <div class="text-caption">{{ overview?.storage?.type || '' }}</div>
         </VCard>
       </VCol>
-      <VCol cols="12" sm="4">
+      <VCol cols="12" sm="6" md="3">
         <VCard variant="tonal" class="pa-3">
           <div class="text-caption">启用实例</div>
           <div class="text-h6">{{ enabledCount() }}</div>
-          <div class="text-caption">定时：{{ overview?.cron || '—' }}</div>
+          <div class="text-caption">自适应扫描</div>
+        </VCard>
+      </VCol>
+      <VCol cols="12" sm="6" md="3">
+        <VCard variant="tonal" class="pa-3">
+          <div class="text-caption">下次自动扫描</div>
+          <div class="text-h6">{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</div>
+          <div class="text-caption">5 / 10 / 15 / 30 分钟</div>
         </VCard>
       </VCol>
     </VRow>
@@ -257,6 +273,11 @@ async function showDiff(item) {
           <VCol v-if="item.direction === 'cloud_to_local'" cols="12" md="3">
             <div class="text-caption text-medium-emphasis">更新时间游标（成功后自动推进）</div>
             <div class="text-body-2">{{ formatTimestamp(item.cursor) }}</div>
+          </VCol>
+          <VCol v-if="item.direction === 'cloud_to_local'" cols="12" md="3">
+            <div class="text-caption text-medium-emphasis">下次自动扫描</div>
+            <div class="text-body-2">{{ item.next_run_at ? formatTimestamp(item.next_run_at) : '—' }}</div>
+            <div class="text-caption text-medium-emphasis">按快照文件数自适应</div>
           </VCol>
           <VCol cols="12" md="3">
             <div class="text-caption text-medium-emphasis">最近运行</div>
