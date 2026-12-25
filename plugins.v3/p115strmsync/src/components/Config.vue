@@ -142,6 +142,13 @@ async function loadStorages() {
 
 onMounted(loadStorages)
 
+function withTimeout(promise, milliseconds = 20000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('目录对比超时，请查看 MP 日志')), milliseconds)),
+  ])
+}
+
 function errorOf(id) {
   return errors[id] || ''
 }
@@ -257,26 +264,43 @@ function save() {
 const canCompareReady = computed(() => !storageLoading.value)
 
 async function compareDirectory(item) {
-  const state = diffStates[item.id] || { loading: false, error: '', source_only: [], target_only: [], done: false }
-  state.loading = true
-  state.error = ''
-  diffStates[item.id] = state
+  const id = item.id
+  diffStates[id] = {
+    loading: true,
+    error: '',
+    source_only: [],
+    target_only: [],
+    done: false,
+  }
   try {
-    const response = await props.api.post(`plugin/${props.pluginId}/directory_diff`, { instance_id: item.id })
+    const response = await withTimeout(props.api.post(`plugin/${props.pluginId}/directory_diff`, { instance_id: id }))
     const data = unwrapResponse(response)
     if (!data || data.success === false) {
-      state.error = String(data?.message || '目录对比失败')
+      diffStates[id] = {
+        loading: false,
+        error: String(data?.message || '目录对比失败'),
+        source_only: [],
+        target_only: [],
+        done: false,
+      }
     } else {
-      state.source_only = Array.isArray(data.source_only) ? data.source_only : []
-      state.target_only = Array.isArray(data.target_only) ? data.target_only : []
-      state.done = true
+      diffStates[id] = {
+        loading: false,
+        error: '',
+        source_only: Array.isArray(data.source_only) ? data.source_only : [],
+        target_only: Array.isArray(data.target_only) ? data.target_only : [],
+        done: true,
+      }
     }
   } catch (error) {
-    state.error = errorMessage(error)
-  } finally {
-    state.loading = false
+    diffStates[id] = {
+      loading: false,
+      error: errorMessage(error),
+      source_only: [],
+      target_only: [],
+      done: false,
+    }
   }
-  diffStates[item.id] = state
 }
 </script>
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import tempfile
 import types
 from enum import Enum
 from pathlib import Path
@@ -41,6 +42,13 @@ class StubPluginBase:
     def __init__(self):
         self._data = {}
         self.posted = []
+        self._data_path = None
+
+    def get_data_path(self):
+        import tempfile
+        if self._data_path is None:
+            self._data_path = tempfile.mkdtemp(prefix="p115strm-test-")
+        return self._data_path
 
     def get_data(self, key):
         return self._data.get(key)
@@ -114,7 +122,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "1.0.0"
+    assert cls.plugin_version == package["version"] == "1.0.1"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -124,7 +132,7 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "1.0.0"
+    assert module.P115StrmSync.plugin_version == "1.0.1"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/reset_cursor", "/redirect_url"} <= paths
@@ -225,6 +233,69 @@ def test_overview_reports_builtin_checkin_disabled_reason():
     # 存储缺失时会明确报错但仍返回实例状态
     assert overview["storage"]["available"] is False
     assert overview["storage"]["message"]
+
+
+
+
+def test_snapshot_incremental_passes_only_changed_paths_and_manual_bypasses_age():
+    module, plugin, _ = make_plugin({
+        "enabled": True,
+        "storage_id": "u115",
+        "instances": [{
+            "id": "i1", "name": "测试", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media", "target_path": "/tmp/strm", "mp_target": True, "start_time": 0,
+        }],
+    })
+
+    class FakeAdapter:
+        def __init__(self):
+            self.calls = 0
+
+        def resolve_storage_id(self):
+            return "u115"
+
+        def snapshot_cloud_files(self, storage_id, source_path, previous_snapshot=None):
+            self.calls += 1
+            return {
+                "/115/Media/a.mkv": {"size": 10, "modify_time": 100, "fileid": "f1"},
+                "/115/Media/b.mkv": {"size": 20, "modify_time": 200, "fileid": "f2"},
+            }
+
+    class FakeEngine:
+        def __init__(self):
+            self.calls = []
+
+        def run_instance(self, instance, **kwargs):
+            self.calls.append(kwargs)
+            return module.SyncRunResult(
+                instance_id=instance.id, instance_name=instance.name,
+                direction=instance.direction, trigger=kwargs.get("trigger", "manual"),
+                success=True, cursor_before=params_cursor, cursor_after=2200, media_written=1,
+            )
+
+    from importlib import import_module
+    snap_mod = import_module("p115strm_plugin_under_test.snapshot_store")
+    plugin._snapshot_store = snap_mod.SnapshotStore(plugin, base=Path(tempfile.mkdtemp()))
+    inst = plugin._config.instances[0]
+    plugin._snapshot_store.save(inst.id, {
+        "/115/Media/a.mkv": {"size": 10, "modify_time": 100, "fileid": "f1"},
+        "/115/Media/old.mkv": {"size": 30, "modify_time": 50, "fileid": "f3"},
+    })
+    plugin._state_store.set_cursor(inst, 100)
+    params_cursor = 100
+    adapter = FakeAdapter()
+    module.MPStorageAdapter = lambda storage_id: adapter
+    fake_engine = FakeEngine()
+    plugin._build_engine = lambda a, c: fake_engine
+    result = plugin._run_instance_by_id("i1", "manual")
+    assert result.success
+    call = fake_engine.calls[0]
+    assert call["only_paths"] == ["/115/Media/b.mkv"]
+    assert call["bypass_age_guard"] is True
+    assert call["update_cursor"] is True
+    assert plugin._state_store.cursor_for(inst) == 2200
+    assert "/115/Media/b.mkv" in plugin._snapshot_store.load(inst.id)
+    assert "/115/Media/old.mkv" not in plugin._snapshot_store.load(inst.id)
 
 
 def test_notification_uses_official_post_message_when_enabled():

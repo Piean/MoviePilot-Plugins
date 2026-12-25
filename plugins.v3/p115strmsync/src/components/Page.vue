@@ -28,6 +28,13 @@ function unwrap(response) {
   return current
 }
 
+function withTimeout(promise, milliseconds = 20000) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('目录对比超时，请查看 MP 日志')), milliseconds)),
+  ])
+}
+
 function errorMessage(err) {
   const data = err?.response?.data || err?.data || err
   if (data && typeof data === 'object') {
@@ -156,7 +163,7 @@ async function showDiff(item) {
   diffDialog.source_only = []
   diffDialog.target_only = []
   try {
-    const response = await props.api.post(`plugin/${props.pluginId}/directory_diff`, { instance_id: item.id })
+    const response = await withTimeout(props.api.post(`plugin/${props.pluginId}/directory_diff`, { instance_id: item.id }))
     const data = unwrap(response)
     if (!data || data.success === false) {
       diffDialog.error = String(data?.message || '目录对比失败')

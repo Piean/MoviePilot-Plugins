@@ -86,7 +86,17 @@ class MPStorageAdapter:
         chain = self._chain()
         return chain.get_file_item_strict(storage=storage_id, path=Path(path))
 
+    def _require_dir(self, storage_id: str, root_path: str) -> Any:
+        """严格确认根目录存在且是目录；避免不存在时 list 返回空被误当成“没有新文件”。"""
+        item = self.get_cloud_item(storage_id, root_path)
+        if item is None:
+            raise StorageError(f"115 来源目录不存在：{root_path}")
+        if str(getattr(item, "type", "")) != "dir":
+            raise StorageError(f"115 来源路径不是目录：{root_path}")
+        return item
+
     def list_cloud_files(self, storage_id: str, root_path: str, recursive: bool = True) -> list[Any]:
+        self._require_dir(storage_id, root_path)
         chain = self._chain()
         root = self._file_item(storage_id, root_path, "dir")
         items = chain.list_files(root, recursion=recursive)
@@ -98,6 +108,31 @@ class MPStorageAdapter:
 
     def list_cloud_children(self, storage_id: str, root_path: str) -> list[Any]:
         return self.list_cloud_files(storage_id, root_path, recursive=False)
+
+    def snapshot_cloud_files(
+        self,
+        storage_id: str,
+        root_path: str,
+        previous_snapshot: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """MP 远程目录监控同款快照；传入 previous_snapshot 可复用已确认的子树。"""
+        self._require_dir(storage_id, root_path)
+        chain = self._chain()
+        try:
+            result = chain.snapshot_storage(
+                storage=storage_id,
+                path=Path(root_path),
+                last_snapshot_time=None,
+                max_depth=64,
+                previous_snapshot=previous_snapshot,
+            )
+        except Exception as exc:
+            raise StorageError(f"115 目录快照失败：{root_path} - {exc}") from exc
+        if result is None:
+            raise StorageError(f"115 目录快照失败（状态无法确认）：{root_path}")
+        if not isinstance(result, dict):
+            raise StorageError(f"115 目录快照格式异常：{root_path}")
+        return result
 
     def upload_file(self, storage_id: str, target_dir_path: str, local_path: Path, new_name: str) -> Any:
         chain = self._chain()

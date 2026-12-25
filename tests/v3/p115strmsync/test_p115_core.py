@@ -246,7 +246,10 @@ def test_mp_target_age_guard_and_cursor_overlap():
         adapter.add("/115/Media/Event.mkv", b"event", 2500)
         ev = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/api/v1/plugin/P115StrmSync/redirect_url", now=lambda: 2600.0, sleep=lambda _: None)
         adapter.add("/115/Media/Event.ass", b"event-sub", 2500)
-        r = _run(ev, cfg, cursor=2500, only_paths=["/115/Media/Event.mkv"])
+        r = _run(
+            ev, cfg, cursor=2500, only_paths=["/115/Media/Event.mkv"],
+            bypass_cursor=True, bypass_age_guard=True, update_cursor=False,
+        )
         assert r.success and (root / "local/Event.strm").exists()
         # MP 事件通常只携带主媒体路径；事件同步必须补齐同目录附件
         assert (root / "local/Event.ass").read_bytes() == b"event-sub"
@@ -389,3 +392,23 @@ def test_state_store_cursor_and_run_history():
     assert store2.cursor_for(inst2) == 80
     store2.append_run({"instance_id": "a", "success": True})
     assert store2.snapshot()["runs"][0]["success"] is True
+
+
+def test_snapshot_compare_only_added_and_modified():
+    snapshot_mod = load_module("snapshot_store")
+    old = {
+        "/115/Media/a.mkv": {"size": 10, "modify_time": 100, "fileid": "f1"},
+        "/115/Media/b.mkv": {"size": 20, "modify_time": 100, "fileid": "f2"},
+        "/115/Media/c.mkv": {"size": 30, "modify_time": 100, "fileid": "f3"},
+    }
+    new = {
+        "/115/Media/a.mkv": {"size": 10, "modify_time": 100, "fileid": "f1"},  # 不变
+        "/115/Media/b.mkv": {"size": 21, "modify_time": 100, "fileid": "f2"},  # 大小变化
+        "/115/Media/c.mkv": {"size": 30, "modify_time": 101, "fileid": "f3"},  # 时间变化
+        "/115/Media/new.mkv": {"size": 5, "modify_time": 200, "fileid": "f4"},  # 新增
+    }
+    changes = snapshot_mod.compare_snapshots(old, new)
+    assert changes["added"] == ["/115/Media/new.mkv"]
+    assert set(changes["modified"]) == {"/115/Media/b.mkv", "/115/Media/c.mkv"}
+    items = [SimpleNamespace(path="/115/Media/a.mkv", size=10, modify_time=100, fileid="f1", type="file")]
+    assert snapshot_mod.snapshot_from_items(items)["/115/Media/a.mkv"]["size"] == 10

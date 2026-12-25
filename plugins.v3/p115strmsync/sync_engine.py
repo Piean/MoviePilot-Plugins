@@ -22,6 +22,7 @@ from .config import (
     PluginConfig,
     SyncInstance,
 )
+from .snapshot_store import snapshot_from_items
 from .strm_format import (
     build_strm_filename,
     build_strm_url,
@@ -177,6 +178,7 @@ class SyncRunResult:
     scrape_triggered: int = 0
     scrape_failed: int = 0
     failures: list[dict[str, str]] = field(default_factory=list)
+    deferred: list[str] = field(default_factory=list)
     error: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -250,6 +252,9 @@ class SyncEngine:
         cursor: int,
         trigger: str = "scheduled",
         only_paths: Optional[list[str]] = None,
+        bypass_cursor: bool = False,
+        bypass_age_guard: bool = False,
+        update_cursor: bool = True,
     ) -> SyncRunResult:
         started = float(self._now())
         result = SyncRunResult(
@@ -270,6 +275,8 @@ class SyncEngine:
                     cursor=int(cursor),
                     started=started,
                     only_paths=only_paths,
+                    bypass_cursor=bypass_cursor,
+                    bypass_age_guard=bypass_age_guard,
                 )
             elif instance.direction == DIRECTION_LOCAL_TO_CLOUD:
                 self._run_local_to_cloud(instance, result, storage_id=storage_id, started=started)
@@ -282,7 +289,7 @@ class SyncEngine:
         result.finished_at = _iso_now(finished)
         result.duration_ms = max(0, int((finished - started) * 1000))
         result.success = bool(not result.error and result.failed == 0)
-        if result.success and instance.direction == DIRECTION_CLOUD_TO_LOCAL and only_paths is None:
+        if result.success and instance.direction == DIRECTION_CLOUD_TO_LOCAL and update_cursor:
             run_start = int(started)
             # 对 MP整理目标目录，游标保留安全回看窗口：本次因“太新”跳过的文件下一轮还能补到。
             result.cursor_after = (
@@ -334,13 +341,17 @@ class SyncEngine:
         cursor: int,
         started: float,
         only_paths: Optional[list[str]],
+        bypass_cursor: bool = False,
+        bypass_age_guard: bool = False,
     ) -> None:
         cfg = self._config
-        event_triggered = only_paths is not None
         media_ext = set(cfg.media_extensions)
         sidecar_ext = _sidecar_extension_set(cfg)
         candidates, scanned = self._collect_cloud_candidates(instance, storage_id, only_paths)
         result.scanned = scanned
+        if only_paths is None:
+            # 完整候选集快照：成功运行后由插件写盘，下一轮只处理变化路径。
+            result.latest_snapshot = snapshot_from_items(candidates)  # type: ignore[attr-defined]
         media_dirs = {
             posixpath.dirname(_norm_cloud(_get(item, "path", "")))
             for item in candidates
@@ -375,14 +386,15 @@ class SyncEngine:
                 utime_int = None
             age = started - float(utime_int) if utime_int is not None else float("inf")
 
-            if not event_triggered:
-                # 对 MP整理目标目录：非事件触发时，过新的文件要留给事件确认，历史文件用年龄兜底。
-                if instance.mp_target and age < self._mp_grace:
-                    result.skipped += 1
-                    continue
-                if cursor > 0 and (utime_int is None or utime_int < cursor):
-                    result.skipped += 1
-                    continue
+            # 对 MP整理目标目录：非事件触发时，过新的文件要留给事件确认，历史文件用年龄兜底。
+            if instance.mp_target and not bypass_cursor and not bypass_age_guard and age < self._mp_grace:
+                result.skipped += 1
+                if len(result.deferred) < 10000:
+                    result.deferred.append(cloud_path)
+                continue
+            if not bypass_cursor and cursor > 0 and (utime_int is None or utime_int < cursor):
+                result.skipped += 1
+                continue
 
             try:
                 if file_type == "media":

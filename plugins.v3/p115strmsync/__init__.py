@@ -48,6 +48,7 @@ from .config import (
 from .directory_diff import compute_directory_diff
 from .mp_events import extract_transfer_targets
 from .mp_storage import MPStorageAdapter, list_storage_instances
+from .snapshot_store import SnapshotStore, compare_snapshots
 from .state import SyncStateStore
 from .sync_engine import SyncEngine, SyncRunResult, _is_under
 from .strm_format import is_temp_local_name
@@ -73,7 +74,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "1.0.0"
+    plugin_version = "1.0.1"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -83,6 +84,7 @@ class P115StrmSync(_PluginBase):
         super().__init__()
         self._config = PluginConfig()
         self._state_store: Optional[SyncStateStore] = None
+        self._snapshot_store: Optional[SnapshotStore] = None
         self._running = False
         self._run_lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -95,6 +97,11 @@ class P115StrmSync(_PluginBase):
         self._stop_event = threading.Event()
         self._state_store = SyncStateStore(self, logger=logger)
         self._state_store.prepare(self._config.instances)
+        try:
+            self._snapshot_store = SnapshotStore(self, logger=logger)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"P115StrmSync 初始化快照目录失败：{exc}")
+            self._snapshot_store = None
         self._running = bool(self._config.enabled)
 
         if self._config.enabled:
@@ -373,8 +380,14 @@ class P115StrmSync(_PluginBase):
         try:
             adapter = MPStorageAdapter(self._config.storage_id)
             storage_id = adapter.resolve_storage_id()
-            return compute_directory_diff(adapter, storage_id, instance)
+            result = compute_directory_diff(adapter, storage_id, instance)
+            logger.info(
+                f"P115StrmSync 目录对比 {instance.name}：仅来源 {len(result['source_only'])}，"
+                f"仅目标 {len(result['target_only'])}"
+            )
+            return result
         except Exception as exc:  # noqa: BLE001
+            logger.warning(f"P115StrmSync 目录对比失败 {instance.name}：{exc}")
             return {"success": False, "message": f"目录对比失败：{exc}"}
 
     def api_redirect_url(self, pickcode: str = "", file_name: str = ""):
@@ -485,6 +498,10 @@ class P115StrmSync(_PluginBase):
             self._state_store.prepare(config.instances)
             cursor = self._state_store.cursor_for(instance)
             started = time.time()
+            logger.info(
+                f"P115StrmSync 开始同步：{instance.name} trigger={trigger} "
+                f"direction={instance.direction} cursor={cursor} source={instance.source_path} target={instance.target_path}"
+            )
             adapter = MPStorageAdapter(config.storage_id)
             try:
                 storage_id = adapter.resolve_storage_id()
@@ -493,20 +510,96 @@ class P115StrmSync(_PluginBase):
                 self._finish_run(instance, result)
                 return result
             engine = self._build_engine(adapter, config)
+            update_cursor = instance.direction == DIRECTION_CLOUD_TO_LOCAL and trigger in {"scheduled", "manual"}
+            bypass_age = trigger in {"manual", "mp_event"}
             try:
-                result = engine.run_instance(
-                    instance,
-                    storage_id=storage_id,
-                    cursor=cursor,
-                    trigger=trigger,
-                    only_paths=only_paths,
-                )
+                if instance.direction == DIRECTION_CLOUD_TO_LOCAL and only_paths is None and trigger in {"scheduled", "manual"}:
+                    result = self._run_cloud_with_snapshot(
+                        engine, adapter, storage_id, instance, cursor, trigger, bypass_age
+                    )
+                else:
+                    result = engine.run_instance(
+                        instance,
+                        storage_id=storage_id,
+                        cursor=cursor,
+                        trigger=trigger,
+                        only_paths=only_paths,
+                        bypass_cursor=trigger == "mp_event",
+                        bypass_age_guard=bypass_age,
+                        update_cursor=update_cursor,
+                    )
             except Exception as exc:  # noqa: BLE001 - 引擎意外异常也不能推动游标
                 result = self._failed_result(instance, trigger, cursor, str(exc), started)
-            if result.success and instance.direction == DIRECTION_CLOUD_TO_LOCAL and only_paths is None:
+            if result.success and update_cursor:
                 self._state_store.set_cursor(instance, result.cursor_after)
             self._finish_run(instance, result)
             return result
+
+    def _run_cloud_with_snapshot(
+        self,
+        engine: SyncEngine,
+        adapter: Any,
+        storage_id: str,
+        instance: SyncInstance,
+        cursor: int,
+        trigger: str,
+        bypass_age: bool,
+    ) -> SyncRunResult:
+        """115→本地定时/手动：优先使用 MP 远程目录监控同款快照做增量比对。"""
+        previous = None
+        if self._snapshot_store is not None:
+            previous = self._snapshot_store.load(instance.id)
+        use_snapshot = bool(previous) and cursor > 0
+        if use_snapshot:
+            new_snapshot = adapter.snapshot_cloud_files(storage_id, instance.source_path, previous)
+            changes = compare_snapshots(previous, new_snapshot)
+            changed_paths = sorted(set(changes.get("added", [])) | set(changes.get("modified", [])))
+            logger.info(
+                f"P115StrmSync 快照比对 {instance.name}：上次 {len(previous)} 个文件，"
+                f"新增 {len(changes.get('added', []))}，修改 {len(changes.get('modified', []))}"
+            )
+            result = engine.run_instance(
+                instance,
+                storage_id=storage_id,
+                cursor=cursor,
+                trigger=trigger,
+                only_paths=changed_paths,
+                bypass_cursor=False,
+                bypass_age_guard=bypass_age,
+                update_cursor=True,
+            )
+            if result.success and self._snapshot_store is not None:
+                self._save_snapshot(instance, new_snapshot, result.deferred)
+            return result
+
+        # 没有基线或用户重置到 0：执行完整扫描；成功后写入本次完整快照。
+        logger.info(f"P115StrmSync 完整扫描 {instance.name}：来源 {instance.source_path}")
+        result = engine.run_instance(
+            instance,
+            storage_id=storage_id,
+            cursor=cursor,
+            trigger=trigger,
+            only_paths=None,
+            bypass_cursor=False,
+            bypass_age_guard=bypass_age,
+            update_cursor=True,
+        )
+        if result.success and self._snapshot_store is not None:
+            latest = getattr(result, "latest_snapshot", None)
+            if isinstance(latest, dict) and latest:
+                self._save_snapshot(instance, latest, result.deferred)
+        return result
+
+    def _save_snapshot(self, instance: SyncInstance, snapshot: dict[str, Any], deferred: list[str]) -> None:
+        if self._snapshot_store is None:
+            return
+        deferred_set = {str(path) if str(path).startswith("/") else "/" + str(path) for path in (deferred or [])}
+        cleaned = {
+            path: info for path, info in snapshot.items()
+            if (str(path) if str(path).startswith("/") else "/" + str(path)) not in deferred_set
+        }
+        if not self._snapshot_store.save(instance.id, cleaned):
+            logger.warning(f"P115StrmSync 保存快照失败：{instance.name}")
 
     @staticmethod
     def _failed_result(instance: SyncInstance, trigger: str, cursor: int, error: str, started: float) -> SyncRunResult:
