@@ -192,7 +192,10 @@ async function showDiff(item) {
   <div class="pa-4">
     <div class="d-flex align-center flex-wrap ga-2 mb-4">
       <div>
-        <div class="text-h6">115 STRM 同步助手</div>
+        <div class="d-flex align-center ga-2">
+          <div class="text-h6">115 STRM 同步助手</div>
+          <VChip size="x-small" variant="tonal" color="primary" label>v1.0.5</VChip>
+        </div>
         <div class="text-caption text-medium-emphasis">115 源生成 STRM；本地源上传后变 STRM。仅同步 115，不含媒体服务器。</div>
       </div>
       <VSpacer />
@@ -237,7 +240,7 @@ async function showDiff(item) {
       <VCol cols="12" sm="6" md="3">
         <VCard variant="tonal" class="pa-3">
           <div class="text-caption">下次自动扫描</div>
-          <div class="text-h6">{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</div>
+          <div class="text-subtitle-1 font-weight-medium">{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</div>
           <div class="text-caption">5 / 10 / 15 / 30 分钟</div>
         </VCard>
       </VCol>
@@ -264,30 +267,33 @@ async function showDiff(item) {
         <VRow class="mt-2" density="compact">
           <VCol cols="12" md="3">
             <div class="text-caption text-medium-emphasis">来源</div>
-            <div class="text-body-2">{{ item.source_path || '—' }}</div>
+            <div class="text-body-2 text-break">{{ item.source_path || '—' }}</div>
           </VCol>
           <VCol cols="12" md="3">
             <div class="text-caption text-medium-emphasis">目标</div>
-            <div class="text-body-2">{{ item.target_path || '—' }}</div>
+            <div class="text-body-2 text-break">{{ item.target_path || '—' }}</div>
           </VCol>
-          <VCol v-if="item.direction === 'cloud_to_local'" cols="12" md="3">
-            <div class="text-caption text-medium-emphasis">更新时间游标（成功后自动推进）</div>
-            <div class="text-body-2">{{ formatTimestamp(item.cursor) }}</div>
-          </VCol>
-          <VCol v-if="item.direction === 'cloud_to_local'" cols="12" md="3">
-            <div class="text-caption text-medium-emphasis">下次自动扫描</div>
-            <div class="text-body-2">{{ item.next_run_at ? formatTimestamp(item.next_run_at) : '—' }}</div>
-            <div class="text-caption text-medium-emphasis">按快照文件数自适应</div>
-          </VCol>
-          <VCol cols="12" md="3">
-            <div class="text-caption text-medium-emphasis">最近运行</div>
-            <div v-if="lastRunOf(item)" class="text-body-2">
-              {{ lastRunOf(item).success ? '成功' : '失败' }} · {{ formatTime(lastRunOf(item).finished_at) }}
-            </div>
-            <div v-if="lastRunOf(item)" class="text-caption" :class="lastRunOf(item).success ? 'text-medium-emphasis' : 'text-error'">
-              {{ runSummary(lastRunOf(item)) }}
-            </div>
-            <div v-else class="text-body-2 text-medium-emphasis">尚未运行</div>
+          <VCol cols="12" md="6">
+            <VRow density="compact">
+              <VCol v-if="item.direction === 'cloud_to_local'" cols="6" md="4">
+                <div class="text-caption text-medium-emphasis">更新时间游标</div>
+                <div class="text-body-2">{{ formatTimestamp(item.cursor) }}</div>
+              </VCol>
+              <VCol v-if="item.direction === 'cloud_to_local'" cols="6" md="4">
+                <div class="text-caption text-medium-emphasis">下次自动扫描</div>
+                <div class="text-body-2">{{ item.next_run_at ? formatTimestamp(item.next_run_at) : '—' }}</div>
+              </VCol>
+              <VCol cols="12" :md="item.direction === 'cloud_to_local' ? 4 : 12">
+                <div class="text-caption text-medium-emphasis">最近运行</div>
+                <div v-if="lastRunOf(item)" class="text-body-2">
+                  {{ lastRunOf(item).success ? '成功' : '失败' }} · {{ formatTime(lastRunOf(item).finished_at) }}
+                </div>
+                <div v-if="lastRunOf(item)" class="text-caption" :class="lastRunOf(item).success ? 'text-medium-emphasis' : 'text-error'">
+                  {{ runSummary(lastRunOf(item)) }}
+                </div>
+                <div v-else class="text-body-2 text-medium-emphasis">尚未运行</div>
+              </VCol>
+            </VRow>
           </VCol>
         </VRow>
       </VCardText>

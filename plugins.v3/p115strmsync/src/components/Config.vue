@@ -366,22 +366,28 @@ async function compareDirectory(item) {
 </script>
 
 <template>
-  <div class="pa-4">
+  <div class="pa-4 p115-config">
     <div class="d-flex align-center flex-wrap ga-2 mb-3">
       <VIcon icon="mdi-folder-sync-outline" color="primary" size="26" />
       <div class="text-h6">115 STRM同步助手</div>
+      <VChip size="x-small" variant="tonal" color="primary" label>v1.0.5</VChip>
       <span class="text-caption text-medium-emphasis">115 → 本地生成 STRM；本地 → 115 上传后变 STRM</span>
     </div>
 
-    <VCard variant="tonal" class="mb-4">
+    <VCard variant="tonal" class="mb-3">
       <VCardText>
-        <div class="text-subtitle-1 font-weight-medium mb-2">基础设置</div>
-        <VSwitch v-model="config.enabled" color="primary" label="启用插件" />
-        <VRow class="mt-2" density="compact">
-          <VCol cols="12" md="4">
+        <div class="d-flex align-center flex-wrap ga-2 mb-2">
+          <VIcon icon="mdi-cog-outline" size="18" color="primary" />
+          <span class="text-subtitle-2 font-weight-medium">基础设置</span>
+        </div>
+        <VRow density="compact" align="center">
+          <VCol cols="6" md="3">
+            <VSwitch v-model="config.enabled" color="primary" label="启用插件" hide-details="auto" />
+          </VCol>
+          <VCol cols="6" md="3">
             <VSwitch v-model="config.notify_enabled" color="primary" label="通知开关" hide-details="auto" />
           </VCol>
-          <VCol cols="12" md="4">
+          <VCol cols="12" md="3">
             <VSelect
               v-model="config.notify_language"
               :items="languageOptions"
@@ -392,21 +398,26 @@ async function compareDirectory(item) {
               hide-details="auto"
             />
           </VCol>
-          <VCol cols="12" md="4">
+          <VCol cols="12" md="3">
             <VSwitch :model-value="false" color="primary" label="115 签到（当前不可用）" disabled hide-details="auto" />
           </VCol>
         </VRow>
-        <div class="text-caption text-medium-emphasis mt-2">
-          当前绑定 MP 内置 u115（OAuth 开放接口），它不提供 115 签到接口，因此签到开关无法开启；如需签到请在 MP 存储里额外配置 115网盘Plus。
+        <div class="text-caption text-medium-emphasis mt-1">
+          绑定 MP 内置 u115（OAuth），无签到接口；如需签到请在 MP 存储里额外配置 115网盘Plus。
         </div>
       </VCardText>
     </VCard>
 
-    <VCard variant="outlined" class="mb-4">
+    <VCard variant="outlined" class="mb-3">
       <VCardText>
-        <div class="text-subtitle-1 font-weight-medium mb-1">115 存储实例（来自 MP 设置 → 存储）</div>
+        <div class="d-flex align-center flex-wrap ga-2 mb-2">
+          <VIcon icon="mdi-cloud-outline" size="18" color="primary" />
+          <span class="text-subtitle-2 font-weight-medium">115 存储实例</span>
+          <span class="text-caption text-medium-emphasis">来自 MP 设置 → 存储</span>
+        </div>
         <VSelect
           v-model="config.storage_id"
+          style="max-width: 760px"
           :items="storageItems"
           item-title="title"
           item-value="value"
@@ -436,7 +447,7 @@ async function compareDirectory(item) {
           115 普通源自动扫描间隔按快照文件数自适应：5 / 10 / 15 / 30 分钟（<100 / <500 / <1000 / ≥1000 个文件）；MP 整理事件或本地监听触发时不等待间隔。
         </VAlert>
 
-        <div class="text-subtitle-2 font-weight-medium mb-1">扩展名与保留位置</div>
+        <div class="text-subtitle-2 font-weight-medium mb-1">保留位置与扩展名</div>
         <div class="text-caption text-medium-emphasis mb-2">
           同一扩展名不能同时出现在两份列表中。.strm 固定保留在本地，不能再加入 115 列表。
         </div>
@@ -478,12 +489,6 @@ async function compareDirectory(item) {
             <VAlert type="error" variant="tonal" density="compact">{{ extensionError }}</VAlert>
           </VCol>
           <VCol cols="12" md="4">
-            <VTextField v-model="config.min_file_size" type="number" label="最小媒体文件（字节，0=不限）" density="compact" hide-details="auto" />
-          </VCol>
-          <VCol cols="12" md="8">
-            <VTextField v-model="config.blacklist" label="文件名黑名单（换行分隔）" density="compact" hide-details="auto" />
-          </VCol>
-          <VCol cols="12" md="6">
             <VSelect
               v-model="config.url_format"
               :items="urlFormatOptions"
@@ -494,11 +499,24 @@ async function compareDirectory(item) {
               hide-details="auto"
             />
           </VCol>
-          <VCol cols="12" md="6">
+          <VCol cols="12" md="8">
             <div class="d-flex align-center flex-wrap ga-4" style="min-height: 40px">
               <VSwitch v-model="config.url_encode" color="primary" label="URL 编码" density="compact" hide-details="auto" />
               <VSwitch v-model="config.scrape_enabled" color="primary" label="自动刮削" density="compact" hide-details="auto" />
             </div>
+          </VCol>
+          <VCol cols="6" md="2">
+            <VTextField
+              v-model="config.min_file_size"
+              style="max-width: 180px"
+              type="number"
+              label="最小媒体大小（字节）"
+              density="compact"
+              hide-details="auto"
+            />
+          </VCol>
+          <VCol cols="12" md="10">
+            <VTextField v-model="config.blacklist" label="文件名黑名单（换行分隔）" density="compact" hide-details="auto" />
           </VCol>
           <VCol cols="12">
             <VTextField
@@ -663,6 +681,7 @@ async function compareDirectory(item) {
             variant="tonal"
             color="primary"
             prepend-icon="mdi-folder-compare"
+            style="min-width: 112px; justify-content: center"
             :loading="diffStates[item.id]?.loading"
             :disabled="!canCompareReady"
             @click="compareDirectory(item)"
@@ -707,3 +726,4 @@ async function compareDirectory(item) {
     </div>
   </div>
 </template>
+
