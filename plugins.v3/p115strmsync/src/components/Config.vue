@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import DirPickerDialog from './DirPickerDialog.vue'
 
 const props = defineProps({
   initialConfig: { type: Object, default: () => ({}) },
@@ -94,6 +95,42 @@ const storageItems = ref([])
 const storageLoading = ref(false)
 const storageError = ref('')
 const diffStates = reactive({})
+const dirPicker = reactive({
+  visible: false,
+  mode: 'local',
+  initialPath: '',
+  title: '',
+  instanceId: '',
+  field: '',
+})
+
+function pathModeFor(item, field) {
+  if (field === 'source_path') return item.direction === 'cloud_to_local' ? 'cloud' : 'local'
+  return item.direction === 'cloud_to_local' ? 'local' : 'cloud'
+}
+
+function openDirPicker(item, field) {
+  const isSource = field === 'source_path'
+  const mode = pathModeFor(item, field)
+  let suffix = ''
+  if (mode === 'local') suffix = isSource ? '本地来源文件夹' : '本地目标文件夹'
+  else suffix = isSource ? '115 来源文件夹' : '115 目标文件夹'
+  dirPicker.visible = true
+  dirPicker.mode = mode
+  dirPicker.initialPath = String(item[field] || '/') || '/'
+  dirPicker.title = `选择${suffix}`
+  dirPicker.instanceId = item.id
+  dirPicker.field = field
+}
+
+function onDirSelected(path) {
+  const item = config.instances.find(entry => entry.id === dirPicker.instanceId)
+  if (item && dirPicker.field) {
+    item[dirPicker.field] = path
+    clearError(item.id)
+  }
+  dirPicker.visible = false
+}
 
 function unwrapResponse(response) {
   let current = response
@@ -514,23 +551,45 @@ async function compareDirectory(item) {
           </VCol>
           <VCol cols="12" md="6">
             <VTextField
-              v-model="item.source_path"
-              :label="item.direction === 'cloud_to_local' ? '115 来源文件夹（绝对路径）' : '本地来源文件夹'"
-              :placeholder="item.direction === 'cloud_to_local' ? '/115/媒体' : '/volume1/media'"
+              :model-value="item.source_path"
+              :label="item.direction === 'cloud_to_local' ? '115 来源文件夹' : '本地来源文件夹'"
+              placeholder="点击选择文件夹"
+              readonly
               density="comfortable"
               hide-details="auto"
-              @update:model-value="clearError(item.id)"
-            />
+              @click="openDirPicker(item, 'source_path')"
+            >
+              <template #append-inner>
+                <VBtn
+                  icon="mdi-folder-search-outline"
+                  size="small"
+                  variant="text"
+                  title="选择文件夹"
+                  @click.stop="openDirPicker(item, 'source_path')"
+                />
+              </template>
+            </VTextField>
           </VCol>
           <VCol cols="12" md="6">
             <VTextField
-              v-model="item.target_path"
-              :label="item.direction === 'cloud_to_local' ? '本地目标文件夹' : '115 目标文件夹（绝对路径）'"
-              :placeholder="item.direction === 'cloud_to_local' ? '/volume1/strm' : '/115/STRM目标'"
+              :model-value="item.target_path"
+              :label="item.direction === 'cloud_to_local' ? '本地目标文件夹' : '115 目标文件夹'"
+              placeholder="点击选择文件夹"
+              readonly
               density="comfortable"
               hide-details="auto"
-              @update:model-value="clearError(item.id)"
-            />
+              @click="openDirPicker(item, 'target_path')"
+            >
+              <template #append-inner>
+                <VBtn
+                  icon="mdi-folder-search-outline"
+                  size="small"
+                  variant="text"
+                  title="选择文件夹"
+                  @click.stop="openDirPicker(item, 'target_path')"
+                />
+              </template>
+            </VTextField>
           </VCol>
           <VCol v-if="item.direction === 'cloud_to_local'" cols="12">
             <VSwitch
@@ -582,6 +641,16 @@ async function compareDirectory(item) {
         </div>
       </VCardText>
     </VCard>
+
+    <DirPickerDialog
+      v-model="dirPicker.visible"
+      :api="api"
+      :plugin-id="pluginId"
+      :mode="dirPicker.mode"
+      :initial-path="dirPicker.initialPath"
+      :title="dirPicker.title"
+      @select="onDirSelected"
+    />
 
     <div class="d-flex justify-end ga-2 mt-5">
       <VBtn variant="text" @click="emit('close')">关闭</VBtn>

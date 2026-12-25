@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import os
+import posixpath
 import threading
 import time
 from datetime import datetime
@@ -44,6 +46,7 @@ from .config import (
     PluginConfig,
     SyncInstance,
     default_config_dict,
+    normalize_cloud_path,
 )
 from .directory_diff import compute_directory_diff
 from .mp_events import extract_transfer_targets
@@ -74,7 +77,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "1.0.1"
+    plugin_version = "1.0.2"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -274,6 +277,7 @@ class P115StrmSync(_PluginBase):
             {"path": "/storages", "endpoint": self.api_storages, "methods": ["GET"], "auth": "bear", "summary": "获取 MP 115 存储实例"},
             {"path": "/run", "endpoint": self.api_run, "methods": ["POST"], "auth": "bear", "summary": "立即同步"},
             {"path": "/directory_diff", "endpoint": self.api_directory_diff, "methods": ["POST"], "auth": "bear", "summary": "对比同步实例目录差异"},
+            {"path": "/browse_dir", "endpoint": self.api_browse_dir, "methods": ["POST"], "auth": "bear", "summary": "目录选择器：列出本地或 115 子目录"},
             {"path": "/reset_cursor", "endpoint": self.api_reset_cursor, "methods": ["POST"], "auth": "bear", "summary": "重置实例同步游标为 0"},
             {
                 "path": "/redirect_url",
@@ -389,6 +393,53 @@ class P115StrmSync(_PluginBase):
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"P115StrmSync 目录对比失败 {instance.name}：{exc}")
             return {"success": False, "message": f"目录对比失败：{exc}"}
+
+    def api_browse_dir(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """目录选择器后端：本地用 os.scandir；115 用 StorageChain 只列子文件夹。"""
+        payload = payload if isinstance(payload, dict) else {}
+        is_local = bool(payload.get("is_local"))
+        raw_path = str(payload.get("path") or "").strip()
+        if is_local:
+            path = Path(raw_path or "/").expanduser()
+            try:
+                path = path.resolve()
+                if not path.is_dir():
+                    return {"success": False, "message": f"本地目录不存在：{raw_path or '/'}"}
+                items = []
+                with os.scandir(path) as entries:
+                    for entry in entries:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        if entry.name.startswith(".") or entry.name.lower() in {"@eadir", "#recycle"}:
+                            continue
+                        items.append({"name": entry.name, "path": str(Path(entry.path).resolve()), "is_dir": True})
+                items.sort(key=lambda item: item["name"].lower())
+                parent = str(path.parent) if path != path.parent else ""
+                return {"success": True, "path": str(path), "parent": parent, "items": items}
+            except OSError as exc:
+                return {"success": False, "message": f"读取本地目录失败：{exc}"}
+        try:
+            adapter = MPStorageAdapter(self._config.storage_id)
+            storage_id = adapter.resolve_storage_id()
+            path = normalize_cloud_path(raw_path) or "/"
+            children = adapter.list_cloud_children(storage_id, path)
+            items = []
+            for item in children or []:
+                if str(getattr(item, "type", "")) != "dir":
+                    continue
+                item_path = str(getattr(item, "path", "") or "").rstrip("/")
+                if not item_path:
+                    continue
+                name = str(getattr(item, "name", "") or posixpath.basename(item_path))
+                if name.startswith(".") or name.startswith("mp-transfer-") or name.lower() in {"@eadir", "#recycle"}:
+                    continue
+                items.append({"name": name, "path": item_path, "is_dir": True})
+            items.sort(key=lambda item: item["name"].lower())
+            parent = posixpath.dirname(path.rstrip("/")) or "/"
+            return {"success": True, "path": path, "parent": parent, "items": items}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"P115StrmSync 读取 115 子目录失败：{exc}")
+            return {"success": False, "message": f"读取 115 目录失败：{exc}"}
 
     def api_redirect_url(self, pickcode: str = "", file_name: str = ""):
         from fastapi.responses import Response, RedirectResponse

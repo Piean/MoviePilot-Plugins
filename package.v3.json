@@ -25,13 +25,14 @@
     "name": "115 STRM同步助手",
     "description": "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。",
     "labels": "115,STRM,同步,网盘",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "icon": "P115StrmSync.png",
     "author": "Piean",
     "level": 1,
     "system_version": ">=3.2.12",
     "plugin_readme": "https://raw.githubusercontent.com/Piean/MoviePilot-Plugins/main/plugins.v3/p115strmsync/README.md",
     "history": {
+      "v1.0.2": "来源/目标文件夹改为目录选择器：本地目录与 115 子目录都可浏览选择，不再手动输入路径。",
       "v1.0.1": "修复手动同步被 MP 整理目标目录的年龄保护挡住；目录对比前端状态不更新导致一直转圈；改用 MP 远程目录监控同款快照增量扫描，并为来源目录校验和失败增加诊断日志。",
       "v1.0.0": "首次发布：绑定 MP 内置 u115（不单独保存 Cookie）；多同步实例；更新时间游标；115→本地生成 STRM；本地→115 上传后本地变 STRM；同目录字幕/音轨/刮削附件下载；自动刮削；MP整理目标目录事件近实时与 30 分钟定时兜底；目录差异对比。"
     }
