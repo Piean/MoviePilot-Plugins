@@ -130,19 +130,19 @@ function confirm() {
       <div class="px-4 pb-2 flex-shrink-0">
         <div class="d-flex align-center ga-2">
           <VBtn
+            icon="mdi-home-outline"
+            size="small"
+            variant="text"
+            title="根目录"
+            @click="goRoot"
+          />
+          <VBtn
             icon="mdi-arrow-up"
             size="small"
             variant="tonal"
             :disabled="!canGoUp"
             title="上一级"
             @click="goUp"
-          />
-          <VBtn
-            icon="mdi-home-outline"
-            size="small"
-            variant="text"
-            title="根目录"
-            @click="goRoot"
           />
           <VTextField
             :model-value="state.path"

@@ -257,7 +257,7 @@ async function showDiff(item) {
 </script>
 
 <template>
-  <div class="pa-5">
+  <div class="pa-5" style="max-width: 1200px; margin: 0 auto">
     <div class="d-flex align-center ga-3 mb-4">
       <div>
         <div class="text-h6">115 STRM 同步助手</div>
@@ -287,10 +287,14 @@ async function showDiff(item) {
             <span class="text-subtitle-2 font-weight-medium">插件状态</span>
             <VChip size="small" :color="overview?.enabled ? 'success' : 'grey'" class="ms-1">{{ overview?.enabled ? '已启用' : '未启用' }}</VChip>
           </div>
-          <div class="text-body-2 mt-3">运行实例：{{ enabledCount() }} 个启用 / {{ instances.length }} 个</div>
-          <div class="text-body-2">运行方式：自适应扫描 5 / 10 / 15 / 30 分钟</div>
-          <div class="text-body-2">MP整理监听：{{ overview?.mp_transfer_listen ? '已开启' : '未开启' }}</div>
-          <div class="text-caption text-medium-emphasis mt-1">下次自动扫描：{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</div>
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 text-body-2 mt-3">
+            <span>运行实例：{{ enabledCount() }} 个启用 / {{ instances.length }} 个</span>
+            <span>MP整理监听：{{ overview?.mp_transfer_listen ? '已开启' : '未开启' }}</span>
+          </div>
+          <div class="d-flex align-center justify-space-between flex-wrap ga-2 text-body-2 mt-1">
+            <span>运行方式：自适应扫描 5 / 10 / 15 / 30 分钟</span>
+            <span>下次自动扫描：{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</span>
+          </div>
         </VCard>
       </VCol>
       <VCol cols="12" md="6">
@@ -354,7 +358,7 @@ async function showDiff(item) {
                 <VSpacer />
                 <VBtn size="small" color="primary" variant="tonal" :disabled="!selectedInstance.enabled" @click="runInstance(selectedInstance)">立即同步</VBtn>
                 <VBtn size="small" variant="tonal" @click="showDiff(selectedInstance)">目录对比</VBtn>
-                <VBtn v-if="selectedInstance.direction === 'cloud_to_local'" size="small" variant="text" @click="clearSnapshot(selectedInstance)">清除快照</VBtn>
+                <VBtn v-if="selectedInstance.direction === 'cloud_to_local'" size="small" variant="tonal" @click="clearSnapshot(selectedInstance)">清除快照</VBtn>
               </div>
               <VRow dense>
                 <VCol cols="12" md="3">
@@ -375,9 +379,9 @@ async function showDiff(item) {
                     <div class="text-body-2">本地实时监听</div>
                   </template>
                 </VCol>
-                <VCol cols="12" md="4">
+                <VCol cols="12" md="4" class="text-right">
                   <div class="text-caption text-medium-emphasis">24H 同步统计</div>
-                  <div class="text-body-2 d-flex flex-wrap" style="gap: 2px 10px">
+                  <div class="text-body-2 d-flex flex-wrap justify-end" style="gap: 2px 10px">
                     <span v-for="stat in selectedStatItems" :key="stat.label" class="text-no-wrap">{{ stat.label }} {{ stat.value }}</span>
                   </div>
                 </VCol>
@@ -455,7 +459,7 @@ async function showDiff(item) {
       </VCardText>
     </VCard>
 
-    <VDialog v-model="diffDialog.visible" max-width="760">
+    <VDialog v-model="diffDialog.visible" max-width="620">
       <VCard>
         <VCardTitle class="text-subtitle-1">目录对比 · {{ diffDialog.item?.name }}</VCardTitle>
         <VCardText>
