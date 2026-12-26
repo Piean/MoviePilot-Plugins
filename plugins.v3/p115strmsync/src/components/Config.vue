@@ -1,5 +1,5 @@
-﻿<script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
 import DirPickerDialog from './DirPickerDialog.vue'
 
 const props = defineProps({
@@ -113,7 +113,6 @@ const extensionError = ref('')
 const storageItems = ref([])
 const storageLoading = ref(false)
 const storageError = ref('')
-const diffStates = reactive({})
 const dirPicker = reactive({
   visible: false,
   mode: 'local',
@@ -198,39 +197,12 @@ async function loadStorages() {
 
 onMounted(loadStorages)
 
-function withTimeout(promise, milliseconds = 20000) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('目录对比超时，请查看 MP 日志')), milliseconds)),
-  ])
-}
-
 function errorOf(id) {
   return errors[id] || ''
 }
 
 function clearError(id) {
   delete errors[id]
-}
-
-function tsToInput(timestamp) {
-  const value = Number(timestamp || 0)
-  if (!value) return ''
-  const date = new Date(value * 1000)
-  if (Number.isNaN(date.getTime())) return ''
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-  return local.toISOString().slice(0, 16)
-}
-
-function inputToTs(text) {
-  if (!text) return 0
-  const parsed = new Date(text).getTime()
-  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0
-}
-
-function setStartTime(item, value) {
-  item.start_time = inputToTs(value)
-  clearError(item.id)
 }
 
 function onDirectionChange(item) {
@@ -244,10 +216,7 @@ function addInstance() {
 
 function removeInstance(index) {
   const item = config.instances[index]
-  if (item) {
-    delete errors[item.id]
-    delete diffStates[item.id]
-  }
+  if (item) delete errors[item.id]
   config.instances.splice(index, 1)
 }
 
@@ -327,42 +296,6 @@ function save() {
     })),
   })
 }
-
-const canCompareReady = computed(() => !storageLoading.value)
-
-async function compareDirectory(item) {
-  const id = item.id
-  diffStates[id] = { loading: true, error: '', source_only: [], target_only: [], done: false }
-  try {
-    const response = await withTimeout(props.api.post(`plugin/${props.pluginId}/directory_diff`, { instance_id: id }))
-    const data = unwrapResponse(response)
-    if (!data || data.success === false) {
-      diffStates[id] = {
-        loading: false,
-        error: String(data?.message || '目录对比失败'),
-        source_only: [],
-        target_only: [],
-        done: false,
-      }
-    } else {
-      diffStates[id] = {
-        loading: false,
-        error: '',
-        source_only: Array.isArray(data.source_only) ? data.source_only : [],
-        target_only: Array.isArray(data.target_only) ? data.target_only : [],
-        done: true,
-      }
-    }
-  } catch (error) {
-    diffStates[id] = {
-      loading: false,
-      error: errorMessage(error),
-      source_only: [],
-      target_only: [],
-      done: false,
-    }
-  }
-}
 </script>
 
 <template>
@@ -391,13 +324,7 @@ async function compareDirectory(item) {
           <VCol cols="12" sm="3">
             <VSelect v-model="config.notify_language" :items="languageOptions" item-title="title" item-value="value" label="通知语言" hide-details="auto" />
           </VCol>
-          <VCol cols="12" sm="3">
-            <VSwitch :model-value="false" color="primary" label="115 签到（不可用）" disabled hide-details="auto" />
-          </VCol>
         </VRow>
-        <div class="text-caption text-medium-emphasis mt-2">
-          绑定 MP 内置 u115（OAuth）无签到接口；如需签到请在 MP 存储里额外配置 115网盘Plus。
-        </div>
       </VCardText>
     </VCard>
 
@@ -466,40 +393,54 @@ async function compareDirectory(item) {
         <div class="text-caption text-medium-emphasis mt-2">
           STRM 是单文件 URL，无法表达 BDMV 多分片或挂载 ISO；完整原盘播放请用 FUSE / CloudDrive2 挂载。
         </div>
+      </VCardText>
+    </VCard>
 
-        <VExpansionPanels variant="accordion" flat class="mt-4">
-          <VExpansionPanel>
-            <VExpansionPanelTitle>
-              <VIcon icon="mdi-code-braces" color="primary" size="18" class="me-2" />
-              <span>自定义 URL / 文件名模板</span>
-            </VExpansionPanelTitle>
-            <VExpansionPanelText>
-              <div class="text-caption text-medium-emphasis mb-4">
-                URL：base_url、pickcode、file_name、file_path、file_id；文件名：file_name、file_stem、file_suffix、ext。过滤器：upper、lower、urlencode、path_encode、sanitize。
-              </div>
-              <VRow dense align="center">
-                <VCol cols="12" md="6">
-                  <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
-                </VCol>
-                <VCol cols="12" md="6">
-                  <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
-                </VCol>
-                <VCol v-if="config.url_template_enabled" cols="12" md="6">
-                  <VTextarea v-model="config.url_template" label="URL 基础模板" rows="2" auto-grow hide-details="auto" />
-                </VCol>
-                <VCol v-if="config.url_template_enabled" cols="12" md="6">
-                  <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext => template）" rows="2" auto-grow hide-details="auto" />
-                </VCol>
-                <VCol v-if="config.filename_template_enabled" cols="12" md="6">
-                  <VTextarea v-model="config.filename_template" label="文件名基础模板" rows="2" auto-grow hide-details="auto" />
-                </VCol>
-                <VCol v-if="config.filename_template_enabled" cols="12" md="6">
-                  <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext => template）" rows="2" auto-grow hide-details="auto" />
-                </VCol>
-              </VRow>
-            </VExpansionPanelText>
-          </VExpansionPanel>
-        </VExpansionPanels>
+    <VCard variant="outlined" class="mb-4">
+      <VCardText>
+        <div class="d-flex align-center mb-4">
+          <VIcon icon="mdi-code-braces" color="primary" size="20" class="me-2" />
+          <span class="text-subtitle-1 font-weight-medium">自定义 URL / 文件名模板</span>
+          <span class="text-caption text-medium-emphasis ms-2">留空使用默认规则</span>
+        </div>
+
+        <VCard variant="tonal" class="mb-3">
+          <VCardText>
+            <div class="d-flex align-center mb-3">
+              <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
+            </div>
+            <div v-if="config.url_template_enabled" class="text-caption text-medium-emphasis mb-3">
+              URL 模板变量：base_url、pickcode、file_name、file_path、file_id。过滤器：upper、lower、urlencode、path_encode、sanitize。
+            </div>
+            <VRow v-if="config.url_template_enabled" dense>
+              <VCol cols="12" md="6">
+                <VTextarea v-model="config.url_template" label="URL 基础模板" rows="2" auto-grow hide-details="auto" />
+              </VCol>
+              <VCol cols="12" md="6">
+                <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext => template）" rows="2" auto-grow hide-details="auto" />
+              </VCol>
+            </VRow>
+          </VCardText>
+        </VCard>
+
+        <VCard variant="tonal">
+          <VCardText>
+            <div class="d-flex align-center mb-3">
+              <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
+            </div>
+            <div v-if="config.filename_template_enabled" class="text-caption text-medium-emphasis mb-3">
+              文件名模板变量：file_name、file_path、file_stem、file_suffix、file_id、ext。过滤器：upper、lower、urlencode、path_encode、sanitize。
+            </div>
+            <VRow v-if="config.filename_template_enabled" dense>
+              <VCol cols="12" md="6">
+                <VTextarea v-model="config.filename_template" label="文件名基础模板" rows="2" auto-grow hide-details="auto" />
+              </VCol>
+              <VCol cols="12" md="6">
+                <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext => template）" rows="2" auto-grow hide-details="auto" />
+              </VCol>
+            </VRow>
+          </VCardText>
+        </VCard>
       </VCardText>
     </VCard>
 
@@ -544,37 +485,12 @@ async function compareDirectory(item) {
                   </template>
                 </VTextField>
               </VCol>
-              <VCol cols="12" md="4">
-                <VTextField type="datetime-local" label="起始更新时间（留空=全量）" hide-details="auto" :model-value="tsToInput(item.start_time)" @update:model-value="value => setStartTime(item, value)" />
-              </VCol>
-              <VCol v-if="item.direction === 'cloud_to_local'" cols="12" md="8" class="d-flex align-center">
+              <VCol v-if="item.direction === 'cloud_to_local'" cols="12" class="d-flex align-center">
                 <VSwitch v-model="item.mp_target" color="primary" label="MP 整理目标目录（TransferComplete 事件近实时）" hide-details="auto" />
               </VCol>
             </VRow>
 
             <VAlert v-if="errorOf(item.id)" type="error" variant="tonal" density="compact" class="mt-3">{{ errorOf(item.id) }}</VAlert>
-
-            <div class="d-flex align-center ga-3 mt-3">
-              <VBtn size="small" variant="tonal" color="primary" prepend-icon="mdi-folder-compare" :loading="diffStates[item.id]?.loading" :disabled="!canCompareReady" @click="compareDirectory(item)">对比目录</VBtn>
-              <span class="text-caption text-medium-emphasis">对比已保存配置，仅显示单边存在的下一级文件夹</span>
-            </div>
-
-            <div v-if="diffStates[item.id]?.error" class="text-caption text-error mt-2">{{ diffStates[item.id].error }}</div>
-            <div v-if="diffStates[item.id]?.done" class="mt-2">
-              <div v-if="!diffStates[item.id].source_only.length && !diffStates[item.id].target_only.length" class="text-caption text-success">无差异</div>
-              <VRow v-else dense>
-                <VCol cols="12" md="6">
-                  <div class="text-caption text-medium-emphasis">仅来源有</div>
-                  <VChip v-for="name in diffStates[item.id].source_only" :key="name" size="small" class="ma-1" color="warning">{{ name }}</VChip>
-                  <span v-if="!diffStates[item.id].source_only.length" class="text-caption">—</span>
-                </VCol>
-                <VCol cols="12" md="6">
-                  <div class="text-caption text-medium-emphasis">仅目标有</div>
-                  <VChip v-for="name in diffStates[item.id].target_only" :key="name" size="small" class="ma-1" color="info">{{ name }}</VChip>
-                  <span v-if="!diffStates[item.id].target_only.length" class="text-caption">—</span>
-                </VCol>
-              </VRow>
-            </div>
           </VCardText>
         </VCard>
 

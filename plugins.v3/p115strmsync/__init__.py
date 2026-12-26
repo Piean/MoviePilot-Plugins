@@ -88,7 +88,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "3.1.1"
+    plugin_version = "3.2.0"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -103,11 +103,15 @@ class P115StrmSync(_PluginBase):
         self._run_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._watch_threads: list[threading.Thread] = []
+        self._account_cache: Optional[dict[str, Any]] = None
+        self._account_cache_at: float = 0.0
 
     # ------------------------------------------------------------------ lifecycle
     def init_plugin(self, config: Optional[dict[str, Any]] = None) -> None:
         self.stop_service()
         self._config = PluginConfig.from_dict(config or {})
+        self._account_cache = None
+        self._account_cache_at = 0.0
         self._stop_event = threading.Event()
         self._state_store = SyncStateStore(self, logger=logger)
         self._state_store.prepare(self._config.instances)
@@ -332,6 +336,68 @@ class P115StrmSync(_PluginBase):
             },
         ]
 
+    def _account_info(self, resolved_storage_id: str) -> dict[str, Any]:
+        """读取 115 账号信息（用户名、VIP、空间），带 5 分钟缓存，失败不影响总览。"""
+        now = time.time()
+        cached = getattr(self, "_account_cache", None)
+        if cached is not None and now - getattr(self, "_account_cache_at", 0.0) < 300.0:
+            return cached
+        info: dict[str, Any] = {
+            "available": False,
+            "user_name": "",
+            "user_id": "",
+            "vip": {"level_name": "", "expire": 0, "expire_text": ""},
+            "space": {
+                "total": 0, "used": 0, "remain": 0,
+                "total_text": "", "used_text": "", "remain_text": "",
+            },
+            "checkin": {"supported": False, "label": "内置 u115 不支持签到"},
+            "message": "",
+        }
+        try:
+            from app.modules.filemanager.storages.u115 import U115Pan
+
+            pan = U115Pan(resolved_storage_id) if resolved_storage_id else U115Pan()
+            data = pan._request_api("GET", "/open/user/info", "data")
+            if isinstance(data, dict) and data:
+                rt = data.get("rt_space_info") or {}
+                total = rt.get("all_total") or {}
+                used = rt.get("all_use") or {}
+                remain = rt.get("all_remain") or {}
+                vip = data.get("vip_info") or {}
+                expire = int(vip.get("expire") or 0)
+                expire_text = ""
+                if expire:
+                    try:
+                        expire_text = time.strftime("%Y-%m-%d", time.localtime(expire))
+                    except Exception:
+                        expire_text = ""
+                info.update({
+                    "available": True,
+                    "user_name": str(data.get("user_name") or ""),
+                    "user_id": str(data.get("user_id") or ""),
+                    "vip": {
+                        "level_name": str(vip.get("level_name") or ""),
+                        "expire": expire,
+                        "expire_text": expire_text,
+                    },
+                    "space": {
+                        "total": total.get("size") or 0,
+                        "used": used.get("size") or 0,
+                        "remain": remain.get("size") or 0,
+                        "total_text": str(total.get("size_format") or ""),
+                        "used_text": str(used.get("size_format") or ""),
+                        "remain_text": str(remain.get("size_format") or ""),
+                    },
+                })
+            else:
+                info["message"] = "未获取到 115 账号信息"
+        except Exception as exc:  # noqa: BLE001
+            info["message"] = f"读取 115 账号信息失败：{exc}"
+        self._account_cache = info
+        self._account_cache_at = now
+        return info
+
     def api_overview(self) -> dict[str, Any]:
         if self._state_store is None:
             self._state_store = SyncStateStore(self, logger=logger)
@@ -355,6 +421,15 @@ class P115StrmSync(_PluginBase):
                 storage_conf = {"id": selected_id, "name": selected_id, "type": "u115"}
         except Exception as exc:
             storage_error = str(exc)
+        account = self._account_info(resolved) if resolved and not storage_error else {
+            "available": False,
+            "user_name": "",
+            "user_id": "",
+            "vip": {"level_name": "", "expire": 0, "expire_text": ""},
+            "space": {"total": 0, "used": 0, "remain": 0, "total_text": "", "used_text": "", "remain_text": ""},
+            "checkin": {"supported": False, "label": "内置 u115 不支持签到"},
+            "message": storage_error or "未连接 115 存储",
+        }
         for item in self._config.instances:
             data = item.to_dict()
             data["cursor"] = self._state_store.cursor_for(item)
@@ -373,6 +448,7 @@ class P115StrmSync(_PluginBase):
                 "type": (storage_conf or {}).get("type", ""),
                 "message": storage_error,
             },
+            "account": account,
             "instances": instances,
             "runs": runs,
             "capabilities": {

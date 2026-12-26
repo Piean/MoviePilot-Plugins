@@ -19,13 +19,14 @@
     "name": "115 STRM同步助手",
     "description": "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。",
     "labels": "115,STRM,同步,网盘",
-    "version": "3.1.1",
+    "version": "3.2.0",
     "icon": "P115StrmSync.png",
     "author": "Piean",
     "level": 1,
     "system_version": ">=3.2.12",
     "plugin_readme": "https://raw.githubusercontent.com/Piean/MoviePilot-Plugins/main/plugins.v3/p115strmsync/README.md",
     "history": {
+      "v3.2.0": "总览页新增 115 账号信息（用户名、VIP、存储容量、签到状态）；实例改为 Tab 切换并分实例展示运行记录；配置页自定义模板统一卡片分组，移除起始更新时间与对比目录按钮。",
       "v3.1.1": "统一配置页与总览页卡片结构，字段对齐、标题归入卡片、移除序号、修正弹窗内边距。",
       "v3.1.0": "全局重设计配置页与总览页 UI：字段左右对齐、输入框宽度按内容自适应、开关归位、新增实例按钮置底、统一卡片分组与留白。",
       "v3.0.0": "对齐 MoviePilot V3 起始版本；绑定内置 u115（不保存 Cookie）；多实例双向增量同步、自适应调度、快照增量、MP整理事件、目录对比；新增蓝光原盘/ISO 处理策略。"

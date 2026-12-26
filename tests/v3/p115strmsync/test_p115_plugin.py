@@ -123,7 +123,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "3.1.1"
+    assert cls.plugin_version == package["version"] == "3.2.0"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -167,7 +167,7 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "3.1.1"
+    assert module.P115StrmSync.plugin_version == "3.2.0"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/reset_cursor", "/redirect_url"} <= paths
@@ -413,3 +413,66 @@ def test_service_uses_one_minute_adaptive_dispatch():
     finally:
         for key in ["apscheduler.triggers.cron", "apscheduler.triggers", "apscheduler"]:
             sys.modules.pop(key, None)
+
+
+def test_overview_includes_115_account_info():
+    module, plugin, _ = make_plugin({
+        "enabled": True,
+        "storage_id": "u115",
+        "instances": [{
+            "id": "i1", "name": "测试", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media", "target_path": "/tmp/strm",
+        }],
+    })
+
+    class FakeAdapter:
+        def resolve_storage_id(self):
+            return "u115"
+
+    module.MPStorageAdapter = lambda storage_id: FakeAdapter()
+
+    class FakeU115Pan:
+        def __init__(self, storage_id=None):
+            self.storage_id = storage_id
+
+        def _request_api(self, method, endpoint, result_key=None, **kwargs):
+            assert method == "GET" and endpoint == "/open/user/info"
+            return {
+                "user_id": 123456,
+                "user_name": "piean",
+                "rt_space_info": {
+                    "all_total": {"size": 40 * 1024 ** 4, "size_format": "40TB"},
+                    "all_use": {"size": 10 * 1024 ** 4, "size_format": "10TB"},
+                    "all_remain": {"size": 30 * 1024 ** 4, "size_format": "30TB"},
+                },
+                "vip_info": {"level_name": "超级会员", "expire": 1893456000},
+            }
+
+    injected = ["app.modules", "app.modules.filemanager",
+                "app.modules.filemanager.storages", "app.modules.filemanager.storages.u115"]
+    for name in injected:
+        sys.modules[name] = types.ModuleType(name)
+    sys.modules["app.modules.filemanager.storages.u115"].U115Pan = FakeU115Pan
+    try:
+        account = plugin.api_overview()["account"]
+        assert account["available"] is True
+        assert account["user_name"] == "piean"
+        assert account["user_id"] == "123456"
+        assert account["vip"]["level_name"] == "超级会员"
+        assert account["space"]["total"] == 40 * 1024 ** 4
+        assert account["space"]["used_text"] == "10TB"
+        assert account["checkin"]["supported"] is False
+        assert "签到" in account["checkin"]["label"]
+
+        class FailingPan:
+            def __init__(self, storage_id=None):
+                raise RuntimeError("no account")
+
+        sys.modules["app.modules.filemanager.storages.u115"].U115Pan = FailingPan
+        plugin._account_cache = None
+        failed = plugin.api_overview()["account"]
+        assert failed["available"] is False
+        assert "读取 115 账号信息失败" in failed["message"]
+    finally:
+        for name in injected:
+            sys.modules.pop(name, None)
