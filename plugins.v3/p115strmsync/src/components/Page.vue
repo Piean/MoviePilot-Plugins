@@ -189,20 +189,24 @@ async function showDiff(item) {
 </script>
 
 <template>
-  <div class="pa-4">
-    <div class="d-flex align-center flex-wrap ga-2 mb-4">
-      <div>
-        <div class="d-flex align-center ga-2">
-          <div class="text-h6">115 STRM 同步助手</div>
-          <VChip size="x-small" variant="tonal" color="primary" label>v1.0.5</VChip>
-        </div>
-        <div class="text-caption text-medium-emphasis">115 源生成 STRM；本地源上传后变 STRM。仅同步 115，不含媒体服务器。</div>
+  <div class="p115-page pa-3">
+    <style scoped>
+      .p115-page :deep(.np-nowrap),
+      .p115-page .np-nowrap { white-space: nowrap !important; }
+      .p115-page :deep(.v-card-text) { padding: 8px 12px !important; }
+    </style>
+
+    <div class="d-flex align-center ga-2 mb-3">
+      <div class="d-flex align-center ga-2">
+        <div class="text-subtitle-1 font-weight-medium np-nowrap">115 STRM 同步助手</div>
+        <VChip size="x-small" variant="tonal" color="primary" label class="np-nowrap">v3.0.0</VChip>
       </div>
+      <span class="text-caption text-medium-emphasis np-nowrap">115 源生成 STRM；本地源上传后变 STRM</span>
       <VSpacer />
-      <VBtn color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="!overview?.enabled" @click="runAll">
-        立即同步全部
+      <VBtn size="small" color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="!overview?.enabled" @click="runAll">
+        同步全部
       </VBtn>
-      <VBtn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</VBtn>
+      <VBtn size="small" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</VBtn>
     </div>
 
     <VAlert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</VAlert>

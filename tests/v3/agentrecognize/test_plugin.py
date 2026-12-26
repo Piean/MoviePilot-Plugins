@@ -248,6 +248,7 @@ def _make_plugin(monkeypatchless_config=None):
         "enabled": True,
         "mode": "mp_fallback",
         "language": "zh",
+        "trigger_scope": "all",  # 测试直接调用插件入口，不经过 MP Web API 栈
         "retry_count": 0,
         "models": [
             {
@@ -337,18 +338,18 @@ def test_plugin_bypass_and_explicit_identity_do_not_enter_engine():
     assert result is None and not plugin.chain.calls
 
 
-def test_only_file_meta_skips_torrent_background_recognition():
-    module, plugin = _make_plugin({"mode": "ai_first"})
+def test_manual_scope_blocks_background_and_allows_manual_api_stack():
+    module, plugin = _make_plugin({"mode": "ai_first", "trigger_scope": "manual"})
     plugin.chain = _FakeChain()
 
     class _MustNotRun:
         async def identify(self, **kwargs):
-            raise AssertionError("engine should not run for torrent meta")
+            raise AssertionError("engine should not run for background recognition")
 
     plugin._engine = _MustNotRun()
     result = asyncio.run(
         plugin.async_recognize_media(
-            meta=_torrent_meta(),
+            meta=_meta(),
             mtype=_StubMediaType.MOVIE,
             media_source=_StubMediaSource.TMDB,
         )
@@ -356,28 +357,81 @@ def test_only_file_meta_skips_torrent_background_recognition():
     assert result is None
     assert not plugin.chain.calls
 
-    # 关闭该开关后，种子标题也能进入插件逻辑
-    module2, plugin2 = _make_plugin({"mode": "ai_first", "only_file_meta": False})
+    # 模拟 MP Web 手动识别端点调用栈：应放行进入引擎
+    plugin.chain = _FakeChain(exact_results=[SimpleNamespace(
+        media_source=_StubMediaSource.TMDB,
+        media_id="278",
+        type=_StubMediaType.MOVIE,
+        title="MP 原标题",
+        overview="MP 原简介",
+        season=None,
+    )])
     engine_module = importlib.import_module("agent_plugin_under_test.recognizer")
-    bad = _payload()
-    bad["same_media"] = False
-    client2 = _FakeClient([bad])
-    plugin2._engine = engine_module.RecognitionEngine(
-        plugin2._config,
-        client2,
+    plugin._engine = engine_module.RecognitionEngine(
+        plugin._config,
+        _FakeClient([_payload()]),
         logger=None,
-        record_sink=plugin2._history.append,
+        record_sink=plugin._history.append,
         sleep=lambda _: asyncio.sleep(0),
     )
+    namespace = {
+        "__name__": "app.api.endpoints.media",
+        "asyncio": asyncio,
+        "plugin": plugin,
+        "meta": _meta(),
+        "mtype": _StubMediaType.MOVIE,
+        "source": _StubMediaSource.TMDB,
+        "result": None,
+    }
+    exec(
+        "async def recognize_file():\n"
+        "    global result\n"
+        "    result = await plugin.async_recognize_media(meta=meta, mtype=mtype, media_source=source)\n",
+        namespace,
+    )
+    asyncio.run(namespace["recognize_file"]())
+    assert namespace["result"] is not None
+    assert plugin.chain.calls
+
+
+def test_scope_paths_limits_to_configured_media_library():
+    module, plugin = _make_plugin({
+        "mode": "ai_first",
+        "trigger_scope": "all",
+        "scope_paths": ["/share/CACHEDEV3_DATA/Movie", "/share/CACHEDEV3_DATA/Drama"],
+    })
+    plugin.chain = _FakeChain()
+    assert plugin._config.scope_paths == (
+        "/share/CACHEDEV3_DATA/Movie",
+        "/share/CACHEDEV3_DATA/Drama",
+    )
+
+    class _MustNotRun:
+        async def identify(self, **kwargs):
+            raise AssertionError("engine should not run outside media library")
+
+    plugin._engine = _MustNotRun()
+    outside = SimpleNamespace(
+        org_string="/share/CACHEDEV2_DATA/Download/Goat.2026.mkv",
+        isfile=True,
+        title="Goat",
+        year=2026,
+        type=_StubMediaType.MOVIE,
+    )
     result = asyncio.run(
-        plugin2.async_recognize_media(
-            meta=_torrent_meta(),
+        plugin.async_recognize_media(
+            meta=outside,
             mtype=_StubMediaType.MOVIE,
             media_source=_StubMediaSource.TMDB,
         )
     )
     assert result is None
-    assert client2.calls == ["demo-model"]
+    assert not plugin.chain.calls
+    assert module._path_in_scope(
+        SimpleNamespace(org_string="/share/CACHEDEV3_DATA/Movie/奇迹梦之队 (2026)/Goat.mkv"),
+        plugin._config.scope_paths,
+    ) is True
+    assert module._path_in_scope(outside, plugin._config.scope_paths) is False
 
 
 def test_mp_fallback_native_success_skips_all_models():

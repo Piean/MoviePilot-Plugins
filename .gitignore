@@ -9,6 +9,7 @@ __pycache__/
 node_modules/
 .npm/
 .pnpm-store/
+pnpm-lock.yaml
 
 # OS
 .DS_Store

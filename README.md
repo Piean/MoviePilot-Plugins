@@ -1,6 +1,6 @@
 # AI智能识别（AgentRecognize）
 
-> **状态：v1.0.8 已实现，待你在真实 MoviePilot 环境验收。**
+> **状态：v3.0.0 已实现，待你在真实 MoviePilot 环境验收。**
 >
 > 本仓库是独立插件项目；三个上游源码快照位于同级的 `~/Documents/Projects/`。
 
@@ -17,6 +17,7 @@
 - 模型判定 `same_media=true` 后，只按当前 MP 原生识别源（豆瓣或 TMDB）的精确 ID 调用 MP 模块识别一次；**MP 识别失败不重试或切换模型，交回 MP 自己的规则**。
 - `language` 对经过 AI 双源流程的结果生效：用主来源候选的目标语言文字覆盖 MP 结果中的 `title`、`overview`。
 - 不做插件级结果缓存；使用 MP 的 `cache=True` 由 MP 管理精确 ID 来源缓存。
+- 默认 `trigger_scope=manual` 仅接管用户手动识别 / 手动整理，订阅下载与后台自动化不调用模型；可选 `scope_paths` 限定只处理媒体库 / 存储目录内文件。
 - 保存最近 50 条模型尝试摘要并提供状态页；不保存 API Key/完整提示词。
 - Vue 联邦配置页 + 状态页，复用宿主 Vuetify，已构建到插件目录 `dist/assets/`。
 

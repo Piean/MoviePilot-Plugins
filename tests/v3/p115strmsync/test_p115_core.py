@@ -477,3 +477,37 @@ def test_local_to_cloud_ignores_local_keep_extensions():
         assert [target for _, target in adapter.uploads] == ["/115/Target/Movie.mkv"]
         assert (src / "Movie.srt").exists()
         assert not any(path.endswith(".srt") for path in adapter.cloud)
+
+
+def test_bluray_skip_ignores_bdmv_and_iso():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        adapter = FakeAdapter()
+        adapter.add("/115/Media/奇迹梦之队 (2026)/BDMV/STREAM/00001.m2ts", b"a" * 100, 1000)
+        adapter.add("/115/Media/奇迹梦之队 (2026)/BDMV/STREAM/00002.m2ts", b"b" * 200, 1000)
+        adapter.add("/115/Media/奇迹梦之队 (2026)/BDMV/PLAYLIST/00000.mpls", b"p", 1000)
+        adapter.add("/115/Media/Another.iso", b"iso", 1000)
+        adapter.add("/115/Media/Normal.mkv", b"video", 1000)
+        cfg = _cfg(root, cloud_extensions="m2ts,iso,mkv")
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 2000.0, sleep=lambda _: None)
+        result = _run(engine, cfg)
+        assert result.success and result.media_written == 1
+        assert (root / "local/Normal.strm").exists()
+        assert not list((root / "local").rglob("*.strm"))[0].as_posix().endswith("00001.m2ts.strm")
+        assert not (root / "local/Another.strm").exists()
+
+
+def test_bluray_largest_m2ts_generates_one_strm_per_disc():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        adapter = FakeAdapter()
+        adapter.add("/115/Media/奇迹梦之队 (2026)/BDMV/STREAM/00001.m2ts", b"a" * 100, 1000, pickcode="small00000000001")
+        adapter.add("/115/Media/奇迹梦之队 (2026)/BDMV/STREAM/00002.m2ts", b"b" * 200, 1000, pickcode="large00000000001")
+        adapter.add("/115/Media/奇迹梦之队 (2026)/poster.jpg", b"jpg", 1000)
+        cfg = _cfg(root, cloud_extensions="m2ts", bluray_mode="largest_m2ts")
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 2000.0, sleep=lambda _: None)
+        result = _run(engine, cfg)
+        assert result.success and result.media_written == 1
+        strm = root / "local/奇迹梦之队 (2026).strm"
+        assert strm.exists()
+        assert "large00000000001" in strm.read_text(encoding="utf-8")

@@ -1,4 +1,4 @@
-"""
+﻿"""
 115 STRM 同步助手（P115StrmSync）— MoviePilot V3 插件。
 
 绑定 MP 设置 → 存储里的内置 u115 实例，不保存 Cookie。
@@ -10,7 +10,7 @@ import os
 import posixpath
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -69,7 +69,8 @@ def _event_register(events: Any):
 
 
 def _now_iso(now: float) -> str:
-    return datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
+    # 与 sync_engine._iso_now 一致，避免 Windows 小时间戳 astimezone() 抛 OSError
+    return datetime.fromtimestamp(now, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
 def adaptive_interval_minutes(file_count: int) -> int:
@@ -87,7 +88,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "1.0.5"
+    plugin_version = "3.0.0"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -753,7 +754,7 @@ class P115StrmSync(_PluginBase):
         if not ts:
             return "0（从最早）"
         try:
-            return datetime.fromtimestamp(int(ts)).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            return datetime.fromtimestamp(int(ts), tz=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
         except Exception:
             return str(ts)
 

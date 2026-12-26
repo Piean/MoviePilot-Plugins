@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import re
+import sys
 import time
 from typing import Any, Optional
 
@@ -56,6 +57,64 @@ from .state import HistoryStore
 _VALID_TARGETS = {SOURCE_DOUBAN, SOURCE_TMDB}
 _CJK_RE = re.compile(r"[\u3400-\u9fff]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
+
+# 手动识别 / 手动整理入口（MP Web 用户主动触发），不含订阅与下载监控自动链路
+_MANUAL_API_MODULES = {"app.api.endpoints.media", "app.api.endpoints.transfer"}
+_MANUAL_FUNC_NAMES = {
+    "recognize",
+    "recognize2",
+    "recognize_file",
+    "recognize_file2",
+    "preview_name",
+    "query_name",
+    "manual_transfer",
+    "_route_manual_transfer",
+    "_execute_manual_transfer",
+    "match_manual_transfer_target_path",
+}
+
+
+def _is_manual_call() -> bool:
+    """沿当前调用栈判断是否由用户手动识别/手动整理 API 发起。"""
+    frame = sys._getframe(1)
+    try:
+        while frame is not None:
+            module = str(frame.f_globals.get("__name__") or "")
+            if module in _MANUAL_API_MODULES and frame.f_code.co_name in _MANUAL_FUNC_NAMES:
+                return True
+            frame = frame.f_back
+    finally:
+        del frame
+    return False
+
+
+def _meta_path(meta: Any) -> str:
+    """取 meta 中可用的文件路径线索。"""
+    for name in ("org_string", "path", "filepath", "file_path", "original_name"):
+        value = _attr(meta, name, None)
+        if value is None:
+            continue
+        text = str(value).strip().replace("\\", "/")
+        if text:
+            return text
+    return ""
+
+
+def _path_in_scope(meta: Any, scope_paths: tuple[str, ...]) -> bool:
+    """检查媒体文件路径是否落在用户配置的媒体库/存储目录内。"""
+    if not scope_paths:
+        return True
+    path = _meta_path(meta).rstrip("/")
+    if not path:
+        return False
+    for prefix in scope_paths:
+        root = prefix.rstrip("/")
+        if not root:
+            continue
+        if path == root or path.startswith(root + "/"):
+            return True
+        # 相对路径或仅文件名时，若白名单是本地目录绝对路径则不匹配
+    return False
 
 
 def _attr(obj: Any, name: str, default: Any = None) -> Any:
@@ -113,7 +172,7 @@ class AgentRecognize(_PluginBase):
     plugin_name = "AI智能识别"
     plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "1.0.8"
+    plugin_version = "3.0.0"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10
@@ -165,17 +224,20 @@ class AgentRecognize(_PluginBase):
         mtype: Any,
         media_source: Any,
         media_id: Any,
+        *,
+        manual: bool,
     ) -> Optional[str]:
         """判断本插件是否应接管；返回规范化目标来源或 None。"""
         if is_bypassed():
             return None
         if not self.get_state() or not self._config.is_ready() or self._engine is None:
             return None
-        if meta is None or _is_music_request(mtype, meta):
+        if self._config.trigger_scope == "manual" and not manual:
+            # 默认只接管用户手动识别/手动整理，订阅自动化与后台监控不调用模型。
             return None
-        if self._config.only_file_meta and not bool(_attr(meta, "isfile", False)):
-            # 种子/RSS/订阅匹配等后台流程使用 MetaInfo(isfile=False)，
-            # 默认不接管，避免非媒体库资源触发模型调用。
+        if not _path_in_scope(meta, self._config.scope_paths):
+            return None
+        if meta is None or _is_music_request(mtype, meta):
             return None
         if media_id is not None:
             return None
@@ -197,7 +259,8 @@ class AgentRecognize(_PluginBase):
         **kwargs: Any,
     ) -> Optional[MediaInfo]:
         """同步模块入口；内部统一运行异步核心。"""
-        if self._precheck(meta, mtype, media_source, media_id) is None:
+        manual = _is_manual_call()
+        if self._precheck(meta, mtype, media_source, media_id, manual=manual) is None:
             return None
         try:
             return run_coroutine_sync(
@@ -208,6 +271,7 @@ class AgentRecognize(_PluginBase):
                     media_id=media_id,
                     episode_group=episode_group,
                     cache=cache,
+                    manual=manual,
                 )
             )
         except asyncio.CancelledError:
@@ -227,7 +291,8 @@ class AgentRecognize(_PluginBase):
         **kwargs: Any,
     ) -> Optional[MediaInfo]:
         """异步模块入口。"""
-        if self._precheck(meta, mtype, media_source, media_id) is None:
+        manual = _is_manual_call()
+        if self._precheck(meta, mtype, media_source, media_id, manual=manual) is None:
             return None
         try:
             return await self._recognize_async(
@@ -237,6 +302,7 @@ class AgentRecognize(_PluginBase):
                 media_id=media_id,
                 episode_group=episode_group,
                 cache=cache,
+                manual=manual,
             )
         except asyncio.CancelledError:
             raise
@@ -253,9 +319,12 @@ class AgentRecognize(_PluginBase):
         media_id: Any,
         episode_group: Optional[str],
         cache: bool,
+        manual: bool = True,
     ) -> Optional[MediaInfo]:
         target = normalize_source(media_source)
         if target not in _VALID_TARGETS or self._engine is None:
+            return None
+        if self._precheck(meta, mtype, media_source, media_id, manual=manual) is None:
             return None
 
         # MP 先跑模式：先用旁路探测一次 MP 原生模块链。

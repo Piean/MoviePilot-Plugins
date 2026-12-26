@@ -60,11 +60,17 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="pa-4">
-    <div class="d-flex align-center flex-wrap ga-2 mb-4">
+  <div class="ar-page pa-3">
+    <style scoped>
+      .ar-page :deep(.np-nowrap),
+      .ar-page .np-nowrap { white-space: nowrap !important; }
+      .ar-page :deep(.v-card-text) { padding: 8px 12px !important; }
+    </style>
+
+    <div class="d-flex align-center ga-2 mb-3">
       <div>
         <div class="text-h6">最近识别记录</div>
-        <div class="text-caption text-medium-emphasis">
+        <div class="text-caption text-medium-emphasis np-nowrap">
           仅保留最近 {{ total || 50 }} 条识别摘要；不记录密钥或完整提示词。
         </div>
       </div>
@@ -76,23 +82,23 @@ onMounted(load)
 
     <VAlert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</VAlert>
 
-    <VRow class="mb-2">
-      <VCol cols="12" sm="4">
-        <VCard variant="tonal" class="pa-3">
-          <div class="text-caption text-medium-emphasis">识别记录</div>
-          <div class="text-h5">{{ stats.attempts }}</div>
+    <VRow density="compact" class="mb-2">
+      <VCol cols="4">
+        <VCard variant="tonal" class="pa-2">
+          <div class="text-caption text-medium-emphasis np-nowrap">识别记录</div>
+          <div class="text-h6 np-nowrap">{{ stats.attempts }}</div>
         </VCard>
       </VCol>
-      <VCol cols="6" sm="4">
-        <VCard variant="tonal" color="success" class="pa-3">
-          <div class="text-caption">成功</div>
-          <div class="text-h5">{{ stats.success }}</div>
+      <VCol cols="4">
+        <VCard variant="tonal" color="success" class="pa-2">
+          <div class="text-caption np-nowrap">成功</div>
+          <div class="text-h6 np-nowrap">{{ stats.success }}</div>
         </VCard>
       </VCol>
-      <VCol cols="6" sm="4">
-        <VCard variant="tonal" color="error" class="pa-3">
-          <div class="text-caption">失败</div>
-          <div class="text-h5">{{ failedCount() }}</div>
+      <VCol cols="4">
+        <VCard variant="tonal" color="error" class="pa-2">
+          <div class="text-caption np-nowrap">失败</div>
+          <div class="text-h6 np-nowrap">{{ failedCount() }}</div>
         </VCard>
       </VCol>
     </VRow>

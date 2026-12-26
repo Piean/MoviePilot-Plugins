@@ -12,11 +12,14 @@ import posixpath
 import tempfile
 import time
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional
 
 from .config import (
+    BLURAY_LARGEST_M2TS,
+    BLURAY_SKIP,
     DIRECTION_CLOUD_TO_LOCAL,
     DIRECTION_LOCAL_TO_CLOUD,
     PluginConfig,
@@ -44,7 +47,73 @@ def _get(item: Any, name: str, default: Any = None) -> Any:
 
 
 def _iso_now(now: float) -> str:
-    return datetime.fromtimestamp(now).astimezone().isoformat(timespec="seconds")
+    # 先构造 aware UTC 再转本地时区，避免 Windows 上小时间戳 astimezone() 抛 OSError
+    return datetime.fromtimestamp(now, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _bdmv_disc_root(path: str) -> Optional[str]:
+    """返回 BDMV/STREAM/*.m2ts 所属的原盘根目录（BDMV 的父目录）。"""
+    norm = _norm_cloud(path)
+    marker = "/BDMV/STREAM/"
+    index = norm.find(marker)
+    if index < 0:
+        return None
+    return norm[:index] or "/"
+
+
+def _is_bluray_path(path: str) -> bool:
+    """判断是否蓝光原盘分片或 ISO 镜像。"""
+    norm = _norm_cloud(path)
+    return _bdmv_disc_root(norm) is not None or norm.lower().endswith(".iso")
+
+
+def _apply_bluray_policy(
+    items: list[Any],
+    mode: str,
+    log: Any = None,
+) -> list[Any]:
+    """按蓝光策略过滤/归并 115 文件列表。"""
+    if mode not in {BLURAY_SKIP, BLURAY_LARGEST_M2TS}:
+        return items
+    if mode == BLURAY_SKIP:
+        kept = [item for item in items if not _is_bluray_path(_norm_cloud(_get(item, "path", "")))]
+        dropped = len(items) - len(kept)
+        if dropped and log is not None:
+            log("info", f"P115StrmSync 已跳过 {dropped} 个蓝光原盘/ISO 文件（STRM 无法表达多分片结构）")
+        return kept
+
+    # largest_m2ts：每个原盘目录只取最大的 m2ts 分片生成一个 STRM（实验性）
+    groups: dict[str, list[Any]] = {}
+    for item in items:
+        path = _norm_cloud(_get(item, "path", ""))
+        disc = _bdmv_disc_root(path)
+        if disc is not None and path.lower().endswith(".m2ts"):
+            groups.setdefault(disc, []).append(item)
+    if not groups:
+        return items
+    representatives: list[Any] = []
+    for disc, group in groups.items():
+        chosen = max(group, key=lambda entry: int(_get(entry, "size", 0) or 0))
+        disc_name = posixpath.basename(disc) or "bluray"
+        virtual_path = (disc.rstrip("/") + ".m2ts") if disc != "/" else "/bluray.m2ts"
+        representatives.append(
+            SimpleNamespace(
+                path=virtual_path,
+                name=f"{disc_name}.m2ts",
+                type="file",
+                size=_get(chosen, "size", 0),
+                modify_time=_get(chosen, "modify_time", None),
+                pickcode=_get(chosen, "pickcode", ""),
+                fileid=_get(chosen, "fileid", ""),
+            )
+        )
+    if log is not None:
+        log("warning", "P115StrmSync 蓝光实验模式：每个原盘仅生成指向最大 m2ts 分片的 STRM，无菜单/章节/多音轨")
+    kept = [
+        item for item in items
+        if _bdmv_disc_root(_norm_cloud(_get(item, "path", ""))) is None
+    ]
+    return kept + representatives
 
 
 def _norm_cloud(path: str) -> str:
@@ -354,23 +423,29 @@ class SyncEngine:
         media_ext = set(cfg.cloud_extensions)
         sidecar_ext = _sidecar_extension_set(cfg)
         candidates, scanned = self._collect_cloud_candidates(instance, storage_id, only_paths)
-        result.scanned = scanned
+        # 蓝光/ISO 策略在统计与快照之前生效，避免无效 STRM 列入候选。
+        effective = _apply_bluray_policy(candidates, cfg.bluray_mode, self._log)
+        result.scanned = len(effective)
         if only_paths is None:
             # 完整候选集快照：成功运行后由插件写盘，下一轮只处理变化路径。
-            result.latest_snapshot = snapshot_from_items(candidates)  # type: ignore[attr-defined]
+            result.latest_snapshot = snapshot_from_items(effective)  # type: ignore[attr-defined]
         media_dirs = {
             posixpath.dirname(_norm_cloud(_get(item, "path", "")))
-            for item in candidates
+            for item in effective
             if classify_file(
                 str(_get(item, "name", "") or posixpath.basename(_norm_cloud(_get(item, "path", "")))),
                 media_ext=media_ext,
                 sidecar_ext=set(),
             ) == "media"
         }
-        if not candidates and scanned == 0:
+        for item in candidates:
+            disc = _bdmv_disc_root(_norm_cloud(_get(item, "path", "")))
+            if disc is not None:
+                media_dirs.add(disc)
+        if not effective and result.scanned == 0:
             return
         paths = sorted(
-            (item for item in candidates if _norm_cloud(_get(item, "path", ""))),
+            (item for item in effective if _norm_cloud(_get(item, "path", ""))),
             key=lambda item: _norm_cloud(_get(item, "path", "")),
         )
         media_to_scrape: list[tuple[str, str, str, str]] = []
@@ -530,6 +605,11 @@ class SyncEngine:
             blacklist=cfg.blacklist,
             min_size=cfg.min_file_size,
         )
+        if cfg.bluray_mode == BLURAY_SKIP:
+            candidates = {
+                path: sig for path, sig in candidates.items()
+                if not _is_bluray_path(path.as_posix())
+            }
         result.scanned = len(candidates)
         if not candidates:
             return

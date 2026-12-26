@@ -13,9 +13,11 @@ from .providers import get_provider, resolve_base_url
 
 DEFAULT_MODE = "mp_fallback"
 DEFAULT_LANGUAGE = "zh"
+DEFAULT_TRIGGER_SCOPE = "manual"
 MODE_TITLE_MISMATCH = "mp_title_mismatch"
 VALID_MODES = ("ai_first", "mp_fallback", MODE_TITLE_MISMATCH)
 VALID_LANGUAGES = ("zh", "en")
+VALID_TRIGGER_SCOPES = ("manual", "all")
 MAX_MODELS = 20
 MAX_RETRY_COUNT = 5
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -57,6 +59,22 @@ def normalize_timeout_seconds(value: Any) -> int:
 
 def _clean_text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
+
+
+def normalize_scope_paths(value: Any) -> tuple[str, ...]:
+    """规范化媒体库/存储目录白名单：保留 Unix 风格路径、去尾部斜杠。"""
+    if value is None or value == "":
+        return ()
+    if isinstance(value, (list, tuple, set)):
+        parts = [str(item) for item in value]
+    else:
+        parts = str(value).replace(",", "\n").splitlines()
+    result: list[str] = []
+    for part in parts:
+        path = str(part or "").strip().replace("\\", "/").rstrip("/")
+        if path and path not in result:
+            result.append(path)
+    return tuple(result)
 
 
 def normalize_base_url(value: Any) -> str:
@@ -154,7 +172,8 @@ class PluginConfig:
     enabled: bool = False
     mode: str = DEFAULT_MODE
     language: str = DEFAULT_LANGUAGE
-    only_file_meta: bool = True
+    trigger_scope: str = DEFAULT_TRIGGER_SCOPE
+    scope_paths: tuple[str, ...] = ()
     retry_count: int = 0
     models: list[ModelProfile] = field(default_factory=list)
 
@@ -167,6 +186,9 @@ class PluginConfig:
         language = _clean_text(raw.get("language")).lower() or DEFAULT_LANGUAGE
         if language not in VALID_LANGUAGES:
             language = DEFAULT_LANGUAGE
+        trigger_scope = _clean_text(raw.get("trigger_scope")).lower() or DEFAULT_TRIGGER_SCOPE
+        if trigger_scope not in VALID_TRIGGER_SCOPES:
+            trigger_scope = DEFAULT_TRIGGER_SCOPE
         retry_count = max(0, min(MAX_RETRY_COUNT, _as_int(raw.get("retry_count"), 0)))
 
         raw_models = raw.get("models")
@@ -180,7 +202,8 @@ class PluginConfig:
             enabled=_as_bool(raw.get("enabled"), default=False),
             mode=mode,
             language=language,
-            only_file_meta=_as_bool(raw.get("only_file_meta"), default=True),
+            trigger_scope=trigger_scope,
+            scope_paths=normalize_scope_paths(raw.get("scope_paths")),
             retry_count=retry_count,
             models=models,
         )
@@ -190,7 +213,8 @@ class PluginConfig:
             "enabled": bool(self.enabled),
             "mode": self.mode,
             "language": self.language,
-            "only_file_meta": bool(self.only_file_meta),
+            "trigger_scope": self.trigger_scope,
+            "scope_paths": list(self.scope_paths),
             "retry_count": int(self.retry_count),
             "models": [model.to_dict() for model in self.models],
         }

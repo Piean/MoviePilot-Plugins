@@ -10,61 +10,29 @@ const props = defineProps({
 const emit = defineEmits(['save', 'close'])
 
 const modeOptions = [
-  { title: 'AI 识别优先（失败回退 MP 原生）', value: 'ai_first' },
-  { title: 'MP 失败后补充（MP 成功不调用模型）', value: 'mp_fallback' },
-  { title: 'MP识别不符合时优化（仅标题语言不符时触发）', value: 'mp_title_mismatch' },
+  { title: 'MP 失败后补充（推荐）', value: 'mp_fallback' },
+  { title: 'AI 识别优先', value: 'ai_first' },
+  { title: 'MP 标题语言不符时优化', value: 'mp_title_mismatch' },
 ]
 const languageOptions = [
   { title: '中文', value: 'zh' },
   { title: 'English', value: 'en' },
 ]
+const triggerOptions = [
+  { title: '仅手动识别 / 手动整理', value: 'manual' },
+  { title: '全部识别（含订阅自动化）', value: 'all' },
+]
 const providerOptions = [
-  {
-    title: 'DeepSeek（deepseek.com）',
-    subtitle: 'https://api.deepseek.com/v1',
-    value: 'deepseek',
-    webSearch: true,
-    baseUrl: 'https://api.deepseek.com/v1',
-  },
-  {
-    title: '智谱 BigModel（bigmodel.cn）',
-    subtitle: 'https://open.bigmodel.cn/api/paas/v4',
-    value: 'zhipu',
-    webSearch: true,
-    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-  },
-  {
-    title: 'OpenAI（api.openai.com）',
-    subtitle: 'https://api.openai.com/v1',
-    value: 'openai',
-    webSearch: true,
-    baseUrl: 'https://api.openai.com/v1',
-  },
-  {
-    title: '阿里云百炼 / 通义千问（dashscope）',
-    subtitle: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    value: 'dashscope',
-    webSearch: true,
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  },
-  {
-    title: 'Kimi / Moonshot（moonshot.cn）',
-    subtitle: 'https://api.moonshot.cn/v1',
-    value: 'moonshot',
-    webSearch: true,
-    baseUrl: 'https://api.moonshot.cn/v1',
-  },
-  {
-    title: '自定义（OpenAI 兼容）',
-    subtitle: '自行填写 Base URL',
-    value: 'custom',
-    webSearch: false,
-    baseUrl: '',
-  },
+  { title: 'DeepSeek', value: 'deepseek', webSearch: true, baseUrl: 'https://api.deepseek.com/v1' },
+  { title: '智谱 BigModel', value: 'zhipu', webSearch: true, baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
+  { title: 'OpenAI', value: 'openai', webSearch: true, baseUrl: 'https://api.openai.com/v1' },
+  { title: '阿里云百炼 / 通义千问', value: 'dashscope', webSearch: true, baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { title: 'Kimi / Moonshot', value: 'moonshot', webSearch: true, baseUrl: 'https://api.moonshot.cn/v1' },
+  { title: '自定义', value: 'custom', webSearch: false, baseUrl: '' },
 ]
 
 let sequence = 0
-const nextKey = () => `agentrecognize-model-${Date.now()}-${++sequence}`
+const nextKey = () => `ar-model-${Date.now()}-${++sequence}`
 
 function providerOption(value) {
   return providerOptions.find(item => item.value === value) || providerOptions[providerOptions.length - 1]
@@ -96,9 +64,7 @@ function normalizeModel(item) {
     name: typeof value.name === 'string' ? value.name : '',
     enabled: value.enabled !== false,
     provider: provider.value,
-    base_url: provider.value === 'custom'
-      ? oldBaseUrl
-      : (oldBaseUrl || provider.baseUrl),
+    base_url: provider.value === 'custom' ? oldBaseUrl : (oldBaseUrl || provider.baseUrl),
     api_key: typeof value.api_key === 'string' ? value.api_key : '',
     model: typeof value.model === 'string' ? value.model : '',
     web_search: value.web_search === undefined
@@ -120,15 +86,19 @@ function safeRetry(value) {
   return Math.max(0, Math.min(5, Math.trunc(parsed)))
 }
 
+function scopePathsText(value) {
+  if (Array.isArray(value)) return value.join('\n')
+  return typeof value === 'string' ? value : ''
+}
+
 const config = reactive({
   enabled: Boolean(props.initialConfig?.enabled),
-  mode: props.initialConfig?.mode === 'ai_first'
-    ? 'ai_first'
-    : props.initialConfig?.mode === 'mp_title_mismatch'
-      ? 'mp_title_mismatch'
-      : 'mp_fallback',
+  mode: ['ai_first', 'mp_fallback', 'mp_title_mismatch'].includes(props.initialConfig?.mode)
+    ? props.initialConfig.mode
+    : 'mp_fallback',
   language: props.initialConfig?.language === 'en' ? 'en' : 'zh',
-  only_file_meta: props.initialConfig?.only_file_meta !== false,
+  trigger_scope: props.initialConfig?.trigger_scope === 'all' ? 'all' : 'manual',
+  scope_paths: scopePathsText(props.initialConfig?.scope_paths),
   retry_count: safeRetry(props.initialConfig?.retry_count),
   models: initialModels(),
 })
@@ -200,8 +170,9 @@ function onProviderChange(uid, providerValue) {
   target.provider = provider.value
   target.base_url = provider.value === 'custom' ? '' : provider.baseUrl
   target.web_search = provider.webSearch
-  onFieldChange(uid, 'provider')
-  onFieldChange(uid, 'base_url')
+  clearTestState(uid)
+  clearModelError(uid, 'provider')
+  clearModelError(uid, 'base_url')
 }
 
 function pickTestResult(response) {
@@ -242,11 +213,8 @@ function onEnabledChange(uid, value) {
   const target = config.models.find(item => item._uid === uid)
   if (target) target.enabled = Boolean(value)
   clearTestState(uid)
-  if (value) {
-    clearEnabledErrors()
-  } else if (errors.models[uid]) {
-    delete errors.models[uid]
-  }
+  if (value) clearEnabledErrors()
+  else if (errors.models[uid]) delete errors.models[uid]
 }
 
 function isValidUrl(value) {
@@ -317,7 +285,12 @@ function save() {
     enabled: Boolean(config.enabled),
     mode: config.mode,
     language: config.language,
-    only_file_meta: Boolean(config.only_file_meta),
+    trigger_scope: config.trigger_scope,
+    scope_paths: String(config.scope_paths || '')
+      .replace(/,/g, '\n')
+      .split('\n')
+      .map(line => line.trim().replace(/\\/g, '/').replace(/\/+$/, ''))
+      .filter(Boolean),
     retry_count: safeRetry(config.retry_count),
     models: config.models.map(item => {
       const provider = providerOption(item.provider)
@@ -395,76 +368,122 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pa-5">
-    <div class="text-h6 mb-1">AI智能识别</div>
-    <div class="text-body-2 text-medium-emphasis mb-4">
-      按启用顺序依次尝试模型，匹配成功后交给 MoviePilot 处理。
+  <div class="ar-root">
+    <style scoped>
+      .ar-root :deep(.np-nowrap),
+      .ar-root .np-nowrap { white-space: nowrap !important; }
+      .ar-root :deep(.v-label),
+      .ar-root :deep(.v-field__input),
+      .ar-root :deep(.v-select__selection-text) { white-space: nowrap !important; }
+      .ar-root :deep(.v-card-text) { padding: 10px 12px !important; }
+      .ar-root :deep(.v-row + .v-row) { margin-top: 6px !important; }
+      .ar-root :deep(.v-row > .v-col) { padding-top: 2px !important; padding-bottom: 2px !important; }
+      .ar-root :deep(.v-switch .v-label) { font-size: 0.875rem !important; }
+    </style>
+
+    <div class="d-flex align-center ga-2 mb-3">
+      <VIcon icon="mdi-brain" color="primary" size="20" />
+      <span class="text-subtitle-1 font-weight-medium np-nowrap">AI 智能识别</span>
+      <VSpacer />
+      <VSwitch v-model="config.enabled" color="primary" label="启用插件" density="compact" hide-details="auto" />
     </div>
 
-    <VSwitch v-model="config.enabled" color="primary" label="启用插件" />
-    <VSwitch
-      v-model="config.only_file_meta"
-      color="primary"
-      label="仅处理文件识别（跳过种子 / RSS / 订阅匹配）"
-      density="compact"
-      hide-details="auto"
-    />
-    <VRow class="mt-2">
-      <VCol cols="12" md="6">
-        <VSelect
-          v-model="config.mode"
-          :items="modeOptions"
-          item-title="title"
-          item-value="value"
-          label="识别模式"
-          density="comfortable"
-          hide-details="auto"
-        />
-      </VCol>
-      <VCol cols="6" md="3">
-        <VSelect
-          v-model="config.language"
-          :items="languageOptions"
-          item-title="title"
-          item-value="value"
-          label="识别语言"
-          density="comfortable"
-          hide-details="auto"
-        />
-      </VCol>
-      <VCol cols="6" md="3">
-        <VTextField
-          v-model.number="config.retry_count"
-          type="number"
-          min="0"
-          max="5"
-          step="1"
-          label="重试次数"
-          density="comfortable"
-          hide-details="auto"
-          :error-messages="errors.retry_count"
-          @update:model-value="errors.retry_count = ''"
-        />
-      </VCol>
-    </VRow>
+    <VCard variant="outlined" class="mb-3">
+      <VCardText>
+        <div class="d-flex align-center ga-2 mb-2">
+          <VIcon icon="mdi-tune" color="primary" size="18" />
+          <span class="text-subtitle-2 font-weight-medium np-nowrap">识别范围与模式</span>
+        </div>
+        <VRow density="compact" align="center">
+          <VCol cols="12" md="5">
+            <VSelect
+              v-model="config.trigger_scope"
+              :items="triggerOptions"
+              item-title="title"
+              item-value="value"
+              label="触发范围"
+              density="compact"
+              hide-details="auto"
+            />
+          </VCol>
+          <VCol cols="12" md="4">
+            <VSelect
+              v-model="config.mode"
+              :items="modeOptions"
+              item-title="title"
+              item-value="value"
+              label="识别模式"
+              density="compact"
+              hide-details="auto"
+            />
+          </VCol>
+          <VCol cols="6" md="1">
+            <VSelect
+              v-model="config.language"
+              :items="languageOptions"
+              item-title="title"
+              item-value="value"
+              label="语言"
+              density="compact"
+              hide-details="auto"
+            />
+          </VCol>
+          <VCol cols="6" md="2">
+            <VTextField
+              v-model.number="config.retry_count"
+              type="number"
+              min="0"
+              max="5"
+              step="1"
+              label="每模型重试"
+              density="compact"
+              hide-details="auto"
+              :error-messages="errors.retry_count"
+              @update:model-value="errors.retry_count = ''"
+            />
+          </VCol>
+          <VCol cols="12">
+            <VTextarea
+              v-model="config.scope_paths"
+              label="媒体库 / 存储目录白名单（每行一个，留空则不限制）"
+              placeholder="/share/CACHEDEV3_DATA/Movie&#10;/share/CACHEDEV3_DATA/Drama"
+              rows="2"
+              density="compact"
+              hide-details="auto"
+              persistent-placeholder
+            />
+          </VCol>
+        </VRow>
+        <div class="text-caption text-medium-emphasis np-nowrap mt-2">
+          默认仅手动识别 / 手动整理触发；填写目录后可限定只处理媒体库内文件，订阅下载自动化不消耗模型。
+        </div>
+      </VCardText>
+    </VCard>
 
-    <div class="text-subtitle-1 font-weight-medium mt-6 mb-2">
-      模型列表（从上到下优先级递减）
+    <div class="d-flex align-center ga-2 mb-2">
+      <VIcon icon="mdi-format-list-numbered" color="primary" size="18" />
+      <span class="text-subtitle-2 font-weight-medium np-nowrap">模型优先级</span>
+      <span class="text-caption text-medium-emphasis np-nowrap">从上到下依次尝试</span>
+      <VSpacer />
+      <VBtn size="small" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addModel">
+        新增模型
+      </VBtn>
     </div>
 
     <VCard
       v-for="(model, index) in config.models"
       :key="model._uid"
       variant="outlined"
-      class="mb-3"
+      class="mb-2"
+      :class="{ 'opacity-60': !model.enabled }"
     >
       <VCardText>
-        <div class="d-flex align-center flex-wrap ga-2 mb-2">
-          <VChip color="primary" size="small">优先级 {{ index + 1 }}</VChip>
+        <div class="d-flex align-center ga-2 mb-2">
+          <VChip size="small" color="primary" variant="tonal" label class="np-nowrap">#{{ index + 1 }}</VChip>
           <VSwitch
             :model-value="model.enabled"
             color="primary"
-            label="启用此模型"
+            label="启用"
             density="compact"
             hide-details="auto"
             :error-messages="modelErrors(model._uid).enabled"
@@ -481,114 +500,93 @@ onBeforeUnmount(() => {
             @update:model-value="onFieldChange(model._uid, 'web_search')"
           />
           <VSpacer />
-          <VBtn
-            size="small"
-            variant="text"
-            :disabled="index === 0"
-            @click="moveModel(index, -1)"
-          >
-            上移
-          </VBtn>
-          <VBtn
-            size="small"
-            variant="text"
-            :disabled="index === config.models.length - 1"
-            @click="moveModel(index, 1)"
-          >
-            下移
-          </VBtn>
-          <VBtn
-            size="small"
-            variant="text"
-            color="error"
-            :disabled="config.models.length <= 1"
-            @click="removeModel(index)"
-          >
-            删除
-          </VBtn>
+          <VBtn icon="mdi-arrow-up" size="x-small" variant="text" :disabled="index === 0" title="上移" @click="moveModel(index, -1)" />
+          <VBtn icon="mdi-arrow-down" size="x-small" variant="text" :disabled="index === config.models.length - 1" title="下移" @click="moveModel(index, 1)" />
+          <VBtn icon="mdi-delete-outline" size="x-small" variant="text" color="error" :disabled="config.models.length <= 1" title="删除" @click="removeModel(index)" />
         </div>
 
-        <VRow density="comfortable">
+        <VRow density="compact" align="center">
           <VCol cols="12" md="3">
             <VTextField
               v-model="model.name"
               label="备注名"
-              placeholder="主模型 / 备用模型"
-              density="comfortable"
+              placeholder="主模型"
+              density="compact"
               hide-details="auto"
             />
           </VCol>
-          <VCol cols="12" md="5">
+          <VCol cols="12" md="4">
             <VSelect
               :model-value="model.provider"
               :items="providerOptions"
               item-title="title"
               item-value="value"
-              label="模型提供商 / Base URL"
-              density="comfortable"
+              label="提供商"
+              density="compact"
               hide-details="auto"
               :disabled="!model.enabled"
               @update:model-value="value => onProviderChange(model._uid, value)"
             />
           </VCol>
-          <VCol cols="12" md="4">
+          <VCol cols="12" md="3">
             <VTextField
               v-model="model.model"
               label="模型 ID"
-              placeholder="deepseek-flash / glm-4.5"
-              density="comfortable"
+              placeholder="deepseek-flash"
+              density="compact"
               hide-details="auto"
               :disabled="!model.enabled"
               :error-messages="modelErrors(model._uid).model"
               @update:model-value="onFieldChange(model._uid, 'model')"
             />
           </VCol>
-          <VCol cols="12" md="8">
-            <VTextField
-              v-model="model.api_key"
-              type="password"
-              autocomplete="new-password"
-              label="API Key"
-              density="comfortable"
-              hide-details="auto"
-              :disabled="!model.enabled"
-              @update:model-value="onFieldChange(model._uid, 'api_key')"
-            />
-          </VCol>
-          <VCol cols="6" md="2">
+          <VCol cols="6" md="1">
             <VTextField
               v-model.number="model.timeout_seconds"
               type="number"
               min="1"
               max="600"
               step="1"
-              label="超时（秒）"
-              density="comfortable"
+              label="超时(s)"
+              density="compact"
               hide-details="auto"
               :disabled="!model.enabled"
               :error-messages="modelErrors(model._uid).timeout_seconds"
               @update:model-value="onFieldChange(model._uid, 'timeout_seconds')"
             />
           </VCol>
-          <VCol cols="6" md="2" class="d-flex align-center">
+          <VCol cols="6" md="1">
             <VBtn
               :color="testButtonColor(model._uid)"
               variant="tonal"
+              size="small"
               :loading="testStateOf(model._uid).phase === 'loading'"
               :disabled="!model.enabled || testStateOf(model._uid).phase === 'loading'"
-              :title="testStateOf(model._uid).message || '测试模型配置'"
+              :title="testStateOf(model._uid).message || '测试连接'"
               block
               @click="testModel(index)"
             >
               {{ testButtonText(model._uid) }}
             </VBtn>
           </VCol>
-          <VCol v-if="model.provider === 'custom'" cols="12">
+          <VCol cols="12" md="7">
+            <VTextField
+              v-model="model.api_key"
+              type="password"
+              autocomplete="new-password"
+              label="API Key"
+              density="compact"
+              hide-details="auto"
+              :disabled="!model.enabled"
+              @update:model-value="onFieldChange(model._uid, 'api_key')"
+            />
+          </VCol>
+          <VCol v-if="model.provider === 'custom'" cols="12" md="5">
             <VTextField
               v-model="model.base_url"
               label="自定义 Base URL"
               placeholder="https://api.example.com/v1"
-              density="comfortable"
+              density="compact"
               hide-details="auto"
               :disabled="!model.enabled"
               :error-messages="modelErrors(model._uid).base_url"
@@ -599,13 +597,9 @@ onBeforeUnmount(() => {
       </VCardText>
     </VCard>
 
-    <VBtn color="primary" variant="tonal" prepend-icon="mdi-plus" block @click="addModel">
-      新增模型
-    </VBtn>
-
-    <div class="d-flex justify-end ga-2 mt-5">
-      <VBtn variant="text" @click="emit('close')">关闭</VBtn>
-      <VBtn color="primary" variant="flat" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
+    <div class="d-flex justify-end ga-2 mt-4">
+      <VBtn variant="text" size="small" @click="emit('close')">关闭</VBtn>
+      <VBtn color="primary" variant="flat" size="small" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
     </div>
   </div>
 </template>

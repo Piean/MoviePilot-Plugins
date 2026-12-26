@@ -1,10 +1,10 @@
 # 115 STRM同步助手（P115StrmSync）
 
-MoviePilot V3 插件，作者 Piean，版本 1.0.5。
+MoviePilot V3 插件，作者 Piean，版本 3.0.0。
 
 ## 更新
 
-- v1.0.5：UI 精细排版：数值输入框收窄、紧凑密度、扩展名 chip 编辑、按钮居中、实例与总览列对齐；配置页/总览显示版本号便于确认已更新。
+- v3.0.0：对齐 MP V3 起始版本；默认媒体扩展名移除 `iso`；新增「蓝光原盘 / ISO」策略（`skip` 默认跳过，`largest_m2ts` 实验性每盘取最大分片生成 STRM）；UI 紧凑对齐、标签不换行、交互优化。
 - v1.0.4：采用 MP 式自适应扫描间隔（按快照文件数 5/10/15/30 分钟）；扩展名改为「保留在 115 的文件类型」与「保留在本地的文件类型」两份互斥清单，`.strm` 固定本地；保存时校验重复；整体 UI 改为更紧凑的布局并显示下次自动扫描时间。
 - v1.0.3：快照识别出的新增/修改路径与手动同步不再被旧 utime 游标过滤（115 移动/复制进来的文件可能保留旧修改时间）；日志补充跳过统计。
 - v1.0.2：同步实例的本地 / 115 文件夹改为目录选择器（本地使用文件夹列表，115 使用插件 `/browse_dir` 只列子文件夹），不再手输路径。
@@ -46,6 +46,10 @@ MoviePilot V3 插件，作者 Piean，版本 1.0.5。
 - `cloud_extensions`：保留在 115 的文件类型（默认媒体；115→本地生成 STRM、本地→115 上传）。
 - `local_extensions`：保留在本地的文件类型（固定包含 `strm`；其余为同目录字幕/音轨/刮削附件）。两份列表保存时校验互斥，不能重复配置同一扩展名。
 - `blacklist`、`min_file_size`。
+- `bluray_mode`：蓝光原盘 / ISO 处理策略。
+  - `skip`（默认）：跳过 `BDMV/STREAM/*.m2ts` 与 `.iso`，不生成无法播放的 STRM；
+  - `largest_m2ts`（实验）：每个原盘目录只取最大的 `.m2ts` 分片生成一个 STRM，无菜单/章节/多音轨，仅适合能播单片的客户端。
+  - 完整蓝光原盘 / ISO 播放请使用 FUSE / CloudDrive2 挂载，让媒体服务器直接读取本地目录树。
 - URL：`url_format`（pickcode/pickname）、`url_encode`、`url_template_enabled/url_template/url_template_custom`。
 - 文件名：`filename_template_enabled/filename_template/filename_template_custom`。
 - `moviepilot_address`：默认自动取 MP 的 `APP_DOMAIN`，也可手工覆盖。

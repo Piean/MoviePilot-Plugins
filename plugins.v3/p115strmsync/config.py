@@ -12,13 +12,17 @@ DIRECTION_LOCAL_TO_CLOUD = "local_to_cloud"
 VALID_DIRECTIONS = (DIRECTION_CLOUD_TO_LOCAL, DIRECTION_LOCAL_TO_CLOUD)
 DEFAULT_LANGUAGE = "zh"
 MAX_INSTANCES = 50
+# 默认不含 iso：STRM 是单文件 URL，无法让播放器挂载 ISO 内的 BDMV 结构
 DEFAULT_MEDIA_EXT = (
-    "mp4,mkv,ts,iso,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,tp,f4v"
+    "mp4,mkv,ts,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,tp,f4v"
 )
 DEFAULT_LOCAL_EXT = "strm,srt,ass,ssa,sub,idx,sup,vtt,mka,flac,ac3,dts,aac,opus,nfo,xml,jpg,jpeg,png,webp"
 FIXED_LOCAL_EXT = "strm"
 DEFAULT_BLACKLIST: tuple[str, ...] = ()
-TEMPLATE_DEFAULT_MEDIA_EXT = frozenset("mp4,mkv,ts,iso,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,strm,tp,f4v".split(","))
+TEMPLATE_DEFAULT_MEDIA_EXT = frozenset("mp4,mkv,ts,rmvb,avi,mov,mpeg,mpg,wmv,3gp,asf,m4v,flv,m2ts,strm,tp,f4v".split(","))
+BLURAY_SKIP = "skip"
+BLURAY_LARGEST_M2TS = "largest_m2ts"
+VALID_BLURAY_MODES = (BLURAY_SKIP, BLURAY_LARGEST_M2TS)
 
 
 def clean_text(value: Any) -> str:
@@ -193,6 +197,7 @@ class PluginConfig:
     local_extensions: tuple[str, ...] = split_extensions(DEFAULT_LOCAL_EXT)
     blacklist: tuple[str, ...] = DEFAULT_BLACKLIST
     min_file_size: int = 0
+    bluray_mode: str = BLURAY_SKIP
 
     url_format: str = "pickcode"
     url_encode: bool = False
@@ -220,6 +225,9 @@ class PluginConfig:
         url_format = clean_text(raw.get("url_format")) or "pickcode"
         if url_format not in {"pickcode", "pickname"}:
             url_format = "pickcode"
+        bluray_mode = clean_text(raw.get("bluray_mode")).lower() or BLURAY_SKIP
+        if bluray_mode not in VALID_BLURAY_MODES:
+            bluray_mode = BLURAY_SKIP
         if "cloud_extensions" in raw:
             cloud_extensions = split_extensions(raw.get("cloud_extensions"), DEFAULT_MEDIA_EXT)
         else:
@@ -251,6 +259,7 @@ class PluginConfig:
             local_extensions=local_extensions,
             blacklist=split_lines(raw.get("blacklist")),
             min_file_size=max(0, as_int(raw.get("min_file_size"), 0)),
+            bluray_mode=bluray_mode,
             url_format=url_format,
             url_encode=as_bool(raw.get("url_encode"), False),
             url_template_enabled=as_bool(raw.get("url_template_enabled"), False),
@@ -274,6 +283,7 @@ class PluginConfig:
             "local_extensions": ",".join(self.local_extensions),
             "blacklist": "\n".join(self.blacklist),
             "min_file_size": int(self.min_file_size),
+            "bluray_mode": self.bluray_mode,
             "url_format": self.url_format,
             "url_encode": bool(self.url_encode),
             "url_template_enabled": bool(self.url_template_enabled),
