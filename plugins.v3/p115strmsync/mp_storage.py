@@ -86,9 +86,18 @@ class MPStorageAdapter:
         chain = self._chain()
         return chain.get_file_item_strict(storage=storage_id, path=Path(path))
 
+    @staticmethod
+    def _root_norm(path: str) -> str:
+        return "/" + str(path or "/").strip().strip("/")
+
     def _require_dir(self, storage_id: str, root_path: str) -> Any:
         """严格确认根目录存在且是目录；避免不存在时 list 返回空被误当成“没有新文件”。"""
-        item = self.get_cloud_item(storage_id, root_path)
+        norm = self._root_norm(root_path)
+        if norm == "/":
+            # MP 内置 u115 的 get_info(path="/") 会返回无法确认文件状态；
+            # 但它的 list 对根目录使用 cid=0，可以直接列举，不能拿 get_item 当入口。
+            return self._file_item(storage_id, "/", "dir", "/")
+        item = self.get_cloud_item(storage_id, norm)
         if item is None:
             raise StorageError(f"115 来源目录不存在：{root_path}")
         if str(getattr(item, "type", "")) != "dir":

@@ -5,6 +5,7 @@ import importlib
 import posixpath
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -422,6 +423,34 @@ def test_state_store_cursor_and_run_history():
     assert store2.cursor_for(inst2) == 80
     store2.append_run({"instance_id": "a", "success": True})
     assert store2.snapshot()["runs"][0]["success"] is True
+
+
+def test_state_store_recent_stats_uses_hourly_buckets():
+    class FakePlugin:
+        def __init__(self):
+            self.data = {}
+
+        def get_data(self, key):
+            return self.data.get(key)
+
+        def save_data(self, key, value):
+            self.data[key] = value
+
+    store = state_mod.SyncStateStore(FakePlugin())
+    store.append_run({
+        "instance_id": "a", "success": True, "scanned": 3, "media_written": 2,
+        "uploaded": 1, "sidecar_written": 4, "failed": 0, "skipped": 1,
+    })
+    stats = store.recent_stats(24)
+    assert stats["scanned"] == 3 and stats["media_written"] == 2
+    assert stats["uploaded"] == 1 and stats["sidecar_written"] == 4
+    assert stats["runs"] == 1 and stats["failed_runs"] == 0
+    # 超过 24 小时的小时桶不计入，但仍在状态里（保留 48 小时）
+    state_mod._add_to_hourly(store._state["hourly"], {"success": False, "scanned": 99}, time.time() - 25 * 3600)
+    assert store.recent_stats(24)["scanned"] == 3
+    # 新的重载状态里仍保留统计
+    store2 = state_mod.SyncStateStore(store._plugin)
+    assert store2.recent_stats(24)["media_written"] == 2
 
 
 def test_snapshot_compare_only_added_and_modified():

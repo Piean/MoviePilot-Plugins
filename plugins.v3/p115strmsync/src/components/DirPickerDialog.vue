@@ -118,64 +118,75 @@ function confirm() {
 </script>
 
 <template>
-  <VDialog v-model="visible" max-width="720">
-    <VCard>
-      <VCardTitle class="d-flex align-center ga-2">
+  <VDialog v-model="visible" max-width="560">
+    <VCard style="height: min(76vh, 660px); display: flex; flex-direction: column; overflow: hidden">
+      <VCardTitle class="d-flex align-center ga-2 flex-shrink-0">
         <VIcon :icon="mode === 'local' ? 'mdi-folder-search-outline' : 'mdi-cloud-search-outline'" />
         <span>{{ title || `选择${modeLabel}` }}</span>
         <VSpacer />
-        <VBtn icon="mdi-close" variant="text" size="small" @click="visible = false" />
+        <VBtn icon="mdi-close" variant="text" size="small" title="关闭" @click="visible = false" />
       </VCardTitle>
-      <VCardText>
-        <div class="d-flex align-center flex-wrap ga-2 mb-2">
+
+      <div class="px-4 pb-2 flex-shrink-0">
+        <div class="d-flex align-center ga-2">
           <VBtn
+            icon="mdi-arrow-up"
             size="small"
             variant="tonal"
-            prepend-icon="mdi-arrow-up"
             :disabled="!canGoUp"
+            title="上一级"
             @click="goUp"
-          >
-            上一级
-          </VBtn>
-          <VBtn size="small" variant="text" @click="goRoot">根目录</VBtn>
+          />
+          <VBtn
+            icon="mdi-home-outline"
+            size="small"
+            variant="text"
+            title="根目录"
+            @click="goRoot"
+          />
           <VTextField
             :model-value="state.path"
             density="compact"
             hide-details
             readonly
             label="当前文件夹"
-            class="flex-grow-1"
+            style="flex: 1 1 auto; min-width: 0"
+          />
+          <VBtn
+            icon="mdi-check"
+            size="small"
+            variant="tonal"
+            color="primary"
+            :disabled="!canConfirm"
+            title="选择当前文件夹"
+            @click="confirm"
           />
         </div>
+      </div>
 
-        <VAlert v-if="state.error" type="error" variant="tonal" density="compact" class="mb-2">
-          {{ state.error }}
-        </VAlert>
+      <VAlert v-if="state.error" type="error" variant="tonal" density="compact" class="mx-4 mb-2 flex-shrink-0">
+        {{ state.error }}
+      </VAlert>
 
-        <div v-if="state.loading" class="d-flex align-center ga-2 text-medium-emphasis py-6 justify-center">
+      <div style="flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 8px 8px">
+        <div v-if="state.loading" class="d-flex align-center ga-2 text-medium-emphasis py-12 justify-center">
           <VProgressCircular indeterminate color="primary" size="22" />
           <span>正在读取文件夹…</span>
         </div>
-        <div v-else-if="state.loaded && !state.items.length" class="text-center text-medium-emphasis py-6">
+        <div v-else-if="state.loaded && !state.items.length" class="text-center text-medium-emphasis py-12">
           当前文件夹没有子文件夹
         </div>
-        <div v-else class="dir-list" style="max-height: 50vh; overflow-y: auto">
-          <VList density="compact">
-            <VListItem
-              v-for="item in state.items"
-              :key="item.path"
-              :title="item.name"
-              :subtitle="item.path"
-              prepend-icon="mdi-folder-outline"
-              @click="enter(item)"
-            />
-          </VList>
-        </div>
-      </VCardText>
-      <VCardActions class="justify-end">
-        <VBtn variant="text" @click="visible = false">取消</VBtn>
-        <VBtn color="primary" variant="flat" :disabled="!canConfirm" @click="confirm">选择当前文件夹</VBtn>
-      </VCardActions>
+        <VList v-else-if="state.loaded" density="compact">
+          <VListItem
+            v-for="item in state.items"
+            :key="item.path"
+            :title="item.name"
+            :subtitle="item.path"
+            prepend-icon="mdi-folder-outline"
+            @click="enter(item)"
+          />
+        </VList>
+      </div>
     </VCard>
   </VDialog>
 </template>

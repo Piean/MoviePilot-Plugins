@@ -123,7 +123,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "3.2.0"
+    assert cls.plugin_version == package["version"] == "3.2.1"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -167,10 +167,10 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "3.2.0"
+    assert module.P115StrmSync.plugin_version == "3.2.1"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
-    assert {"/overview", "/storages", "/run", "/directory_diff", "/reset_cursor", "/redirect_url"} <= paths
+    assert {"/overview", "/storages", "/run", "/directory_diff", "/clear_snapshot", "/reset_cursor", "/redirect_url"} <= paths
     assert module.P115StrmSync.get_render_mode() == ("vue", "dist/assets")
 
 
@@ -247,9 +247,16 @@ def test_run_instance_updates_cursor_after_success_and_reset():
     state = plugin._state_store.snapshot()
     assert state["cursors"]["i1"]["cursor"] == 2000
     assert state["runs"][-1]["media_written"] == 1
-    reset = plugin.api_reset_cursor({"instance_id": "i1"})
+    plugin._snapshot_store.save("i1", {"/115/Media/a.mkv": {"size": 1, "modify_time": 1, "fileid": "f"}})
+    assert plugin._snapshot_store.load("i1")
+    reset = plugin.api_clear_snapshot({"instance_id": "i1"})
     assert reset["success"]
+    assert plugin._snapshot_store.load("i1") is None
     assert plugin._state_store.cursor_for(plugin._config.instances[0]) == 0
+    # 旧接口同样走清除快照，避免旧前端只重置游标而继续使用旧快照
+    plugin._snapshot_store.save("i1", {"/115/Media/a.mkv": {"size": 1, "modify_time": 1, "fileid": "f"}})
+    old_reset = plugin.api_reset_cursor({"instance_id": "i1"})
+    assert old_reset["success"] and plugin._snapshot_store.load("i1") is None
 
 
 def test_overview_reports_builtin_checkin_disabled_reason():
@@ -265,6 +272,7 @@ def test_overview_reports_builtin_checkin_disabled_reason():
     assert overview["capabilities"]["checkin"] is False
     assert "签到" in overview["capabilities"]["checkin_reason"]
     assert overview["instances"][0]["cursor"] == 0
+    assert overview["stats_24h"]["scanned"] == 0 and overview["stats_24h"]["hours"] == 24
     # 存储缺失时会明确报错但仍返回实例状态
     assert overview["storage"]["available"] is False
     assert overview["storage"]["message"]
@@ -476,3 +484,27 @@ def test_overview_includes_115_account_info():
     finally:
         for name in injected:
             sys.modules.pop(name, None)
+
+
+def test_cloud_children_at_root_does_not_use_get_info():
+    module, plugin, _ = make_plugin({"enabled": False})
+    from importlib import import_module
+    mp_storage = import_module("p115strm_plugin_under_test.mp_storage")
+    adapter = mp_storage.MPStorageAdapter()
+    adapter._file_item = staticmethod(
+        lambda storage, path, typ, name="": SimpleNamespace(storage=storage, path=path, type=typ, name=name, fileid=None)
+    )
+    calls = {}
+
+    class Chain:
+        def list_files(self, fileitem, recursion=False):
+            calls["path"] = fileitem.path
+            calls["fileid"] = fileitem.fileid
+            calls["recursion"] = recursion
+            return [SimpleNamespace(type="dir", path="/Media/", name="Media")]
+
+    adapter._chain = lambda: Chain()
+    adapter.get_cloud_item = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("root must not call get_info"))
+    items = adapter.list_cloud_children("u115", "/")
+    assert calls == {"path": "/", "fileid": None, "recursion": False}
+    assert [item.name for item in items] == ["Media"]

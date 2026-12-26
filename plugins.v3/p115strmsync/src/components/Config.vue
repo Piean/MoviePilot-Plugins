@@ -31,6 +31,13 @@ const DEFAULT_LOCAL_ATTACHMENT_EXTENSIONS = 'srt,ass,ssa,sub,idx,sup,vtt,mka,fla
 const FIXED_LOCAL_EXTENSION = 'strm'
 const defaultCloudOptions = DEFAULT_CLOUD_EXTENSIONS.split(',')
 const defaultLocalOptions = DEFAULT_LOCAL_ATTACHMENT_EXTENSIONS.split(',')
+const formDefaults = {
+  VTextField: { density: 'compact' },
+  VSelect: { density: 'compact' },
+  VCombobox: { density: 'compact' },
+  VTextarea: { density: 'compact' },
+  VSwitch: { density: 'compact' },
+}
 
 function parseExtensionList(value, fallback = '') {
   const source = Array.isArray(value) ? value : typeof value === 'string' ? value : fallback
@@ -299,18 +306,19 @@ function save() {
 </script>
 
 <template>
-  <div class="pa-5">
+  <VDefaultsProvider :defaults="formDefaults">
+  <div class="pa-4">
     <div class="d-flex align-center mb-2">
       <VIcon icon="mdi-folder-sync-outline" color="primary" size="26" class="me-2" />
       <span class="text-h6">115 STRM 同步助手</span>
     </div>
-    <div class="text-body-2 text-medium-emphasis mb-5">
+    <div class="text-body-2 text-medium-emphasis mb-4">
       绑定 MP 内置 u115 存储，115 → 本地生成 STRM；本地 → 115 上传后变 STRM。
     </div>
 
-    <VCard variant="outlined" class="mb-4">
+    <VCard variant="outlined" class="mb-3">
       <VCardText>
-        <div class="d-flex align-center mb-4">
+        <div class="d-flex align-center mb-3">
           <VIcon icon="mdi-cog-outline" color="primary" size="20" class="me-2" />
           <span class="text-subtitle-1 font-weight-medium">基础</span>
         </div>
@@ -328,9 +336,9 @@ function save() {
       </VCardText>
     </VCard>
 
-    <VCard variant="outlined" class="mb-4">
+    <VCard variant="outlined" class="mb-3">
       <VCardText>
-        <div class="d-flex align-center mb-4">
+        <div class="d-flex align-center mb-3">
           <VIcon icon="mdi-cloud-outline" color="primary" size="20" class="me-2" />
           <span class="text-subtitle-1 font-weight-medium">115 存储</span>
           <span class="text-caption text-medium-emphasis ms-2">来自 MP 设置 → 存储，不保存 Cookie</span>
@@ -340,9 +348,9 @@ function save() {
       </VCardText>
     </VCard>
 
-    <VCard variant="outlined" class="mb-4">
+    <VCard variant="outlined" class="mb-3">
       <VCardText>
-        <div class="d-flex align-center mb-4">
+        <div class="d-flex align-center mb-3">
           <VIcon icon="mdi-tune-variant" color="primary" size="20" class="me-2" />
           <span class="text-subtitle-1 font-weight-medium">同步设置</span>
           <span class="text-caption text-medium-emphasis ms-2">按快照文件数 5 / 10 / 15 / 30 分钟自适应</span>
@@ -396,60 +404,59 @@ function save() {
       </VCardText>
     </VCard>
 
-    <VCard variant="outlined" class="mb-4">
+    <VCard variant="outlined" class="mb-3">
       <VCardText>
-        <div class="d-flex align-center mb-4">
-          <VIcon icon="mdi-code-braces" color="primary" size="20" class="me-2" />
+        <div class="d-flex align-center flex-wrap ga-2 mb-2">
+          <VIcon icon="mdi-code-braces" color="primary" size="20" />
           <span class="text-subtitle-1 font-weight-medium">自定义 URL / 文件名模板</span>
-          <span class="text-caption text-medium-emphasis ms-2">留空使用默认规则</span>
+          <span class="text-caption text-medium-emphasis">留空使用默认规则</span>
         </div>
 
-        <VCard variant="tonal" class="mb-3">
-          <VCardText>
-            <div class="d-flex align-center mb-3">
-              <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
-            </div>
-            <div v-if="config.url_template_enabled" class="text-caption text-medium-emphasis mb-3">
-              URL 模板变量：base_url、pickcode、file_name、file_path、file_id。过滤器：upper、lower、urlencode、path_encode、sanitize。
-            </div>
-            <VRow v-if="config.url_template_enabled" dense>
-              <VCol cols="12" md="6">
-                <VTextarea v-model="config.url_template" label="URL 基础模板" rows="2" auto-grow hide-details="auto" />
-              </VCol>
-              <VCol cols="12" md="6">
-                <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext => template）" rows="2" auto-grow hide-details="auto" />
-              </VCol>
-            </VRow>
-          </VCardText>
-        </VCard>
+        <VRow dense align="center">
+          <VCol cols="6" sm="4">
+            <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
+          </VCol>
+          <VCol cols="6" sm="4">
+            <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
+          </VCol>
+        </VRow>
 
-        <VCard variant="tonal">
-          <VCardText>
-            <div class="d-flex align-center mb-3">
-              <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
-            </div>
-            <div v-if="config.filename_template_enabled" class="text-caption text-medium-emphasis mb-3">
-              文件名模板变量：file_name、file_path、file_stem、file_suffix、file_id、ext。过滤器：upper、lower、urlencode、path_encode、sanitize。
-            </div>
-            <VRow v-if="config.filename_template_enabled" dense>
-              <VCol cols="12" md="6">
-                <VTextarea v-model="config.filename_template" label="文件名基础模板" rows="2" auto-grow hide-details="auto" />
-              </VCol>
-              <VCol cols="12" md="6">
-                <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext => template）" rows="2" auto-grow hide-details="auto" />
-              </VCol>
-            </VRow>
-          </VCardText>
-        </VCard>
+        <template v-if="config.url_template_enabled">
+          <div class="text-caption text-medium-emphasis mt-2 mb-1">
+            URL 模板变量：base_url、pickcode、file_name、file_path、file_id。过滤器：upper、lower、urlencode、path_encode、sanitize。
+          </div>
+          <VRow dense>
+            <VCol cols="12" md="6">
+              <VTextField v-model="config.url_template" label="URL 基础模板" hide-details="auto" />
+            </VCol>
+            <VCol cols="12" md="6">
+              <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext => template）" rows="1" auto-grow max-rows="4" hide-details="auto" />
+            </VCol>
+          </VRow>
+        </template>
+
+        <template v-if="config.filename_template_enabled">
+          <div class="text-caption text-medium-emphasis mt-2 mb-1">
+            文件名模板变量：file_name、file_path、file_stem、file_suffix、file_id、ext。过滤器：upper、lower、urlencode、path_encode、sanitize。
+          </div>
+          <VRow dense>
+            <VCol cols="12" md="6">
+              <VTextField v-model="config.filename_template" label="文件名基础模板" hide-details="auto" />
+            </VCol>
+            <VCol cols="12" md="6">
+              <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext => template）" rows="1" auto-grow max-rows="4" hide-details="auto" />
+            </VCol>
+          </VRow>
+        </template>
       </VCardText>
     </VCard>
 
-    <VCard variant="outlined" class="mb-4">
+    <VCard variant="outlined" class="mb-3">
       <VCardText>
-        <div class="d-flex align-center mb-4">
-          <VIcon icon="mdi-swap-horizontal" color="primary" size="20" class="me-2" />
+        <div class="d-flex align-center flex-wrap ga-2 mb-3">
+          <VIcon icon="mdi-swap-horizontal" color="primary" size="20" />
           <span class="text-subtitle-1 font-weight-medium">同步实例</span>
-          <span class="text-caption text-medium-emphasis ms-2">每个实例一个方向，独立来源与目标</span>
+          <span class="text-caption text-medium-emphasis">每个实例一个方向，独立来源与目标</span>
         </div>
 
         <VAlert v-if="!config.instances.length" type="info" variant="tonal" density="compact" class="mb-3">
@@ -458,14 +465,37 @@ function save() {
 
         <VCard v-for="(item, index) in config.instances" :key="item.id" variant="tonal" class="mb-3">
           <VCardText>
-            <div class="d-flex align-center flex-wrap mb-4">
-              <VTextField v-model="item.name" label="实例名称" hide-details="auto" style="max-width: 240px" />
-              <VSwitch :model-value="item.enabled" color="primary" label="启用" density="compact" hide-details="auto" @update:model-value="value => { item.enabled = Boolean(value); clearError(item.id) }" />
-              <VSpacer />
-              <VBtn icon="mdi-arrow-up" size="small" variant="text" :disabled="index === 0" title="上移" @click="moveInstance(index, -1)" />
-              <VBtn icon="mdi-arrow-down" size="small" variant="text" :disabled="index === config.instances.length - 1" title="下移" @click="moveInstance(index, 1)" />
-              <VBtn icon="mdi-delete-outline" size="small" variant="text" color="error" title="删除" @click="removeInstance(index)" />
-            </div>
+            <VRow dense align="center">
+              <VCol cols="12" md="4">
+                <VTextField v-model="item.name" label="实例名称" hide-details="auto" style="max-width: 320px" />
+              </VCol>
+              <VCol cols="12" md="4">
+                <div class="d-flex align-center flex-wrap ga-3" style="min-height: 40px">
+                  <VSwitch
+                    v-if="item.direction === 'cloud_to_local'"
+                    v-model="item.mp_target"
+                    color="primary"
+                    label="MP整理目标目录（事件）"
+                    hide-details="auto"
+                    title="开启后：成功事件触发对应路径同步，并跳过 mp-transfer-* 临时目录；定时扫描保留 10 分钟宽限兜底。"
+                  />
+                  <VSwitch
+                    :model-value="item.enabled"
+                    color="primary"
+                    label="启用"
+                    hide-details="auto"
+                    @update:model-value="value => { item.enabled = Boolean(value); clearError(item.id) }"
+                  />
+                </div>
+              </VCol>
+              <VCol cols="12" md="4">
+                <div class="d-flex justify-end align-center ga-1">
+                  <VBtn icon="mdi-arrow-up" size="small" variant="text" :disabled="index === 0" title="上移" @click="moveInstance(index, -1)" />
+                  <VBtn icon="mdi-arrow-down" size="small" variant="text" :disabled="index === config.instances.length - 1" title="下移" @click="moveInstance(index, 1)" />
+                  <VBtn icon="mdi-delete-outline" size="small" variant="text" color="error" title="删除" @click="removeInstance(index)" />
+                </div>
+              </VCol>
+            </VRow>
 
             <VRow dense align="center">
               <VCol cols="12" md="4">
@@ -485,9 +515,6 @@ function save() {
                   </template>
                 </VTextField>
               </VCol>
-              <VCol v-if="item.direction === 'cloud_to_local'" cols="12" class="d-flex align-center">
-                <VSwitch v-model="item.mp_target" color="primary" label="MP 整理目标目录（TransferComplete 事件近实时）" hide-details="auto" />
-              </VCol>
             </VRow>
 
             <VAlert v-if="errorOf(item.id)" type="error" variant="tonal" density="compact" class="mt-3">{{ errorOf(item.id) }}</VAlert>
@@ -505,4 +532,5 @@ function save() {
       <VBtn color="primary" variant="flat" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
     </div>
   </div>
+  </VDefaultsProvider>
 </template>

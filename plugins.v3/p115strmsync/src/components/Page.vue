@@ -109,6 +109,7 @@ const selectedRuns = computed(() => {
 })
 
 const account = computed(() => overview.value?.account || null)
+const stats = computed(() => overview.value?.stats_24h || {})
 
 const accountSpace = computed(() => account.value?.space || {})
 
@@ -189,15 +190,15 @@ async function runAll() {
   }
 }
 
-async function resetCursor(item) {
+async function clearSnapshot(item) {
   try {
-    const response = await props.api.post(`plugin/${props.pluginId}/reset_cursor`, { instance_id: item.id })
+    const response = await props.api.post(`plugin/${props.pluginId}/clear_snapshot`, { instance_id: item.id })
     const data = unwrap(response)
     if (data?.success === false) {
-      toast(String(data.message || '重置失败'), 'error')
+      toast(String(data.message || '清除快照失败'), 'error')
       return
     }
-    toast(`已重置 ${item.name} 的游标为 0`)
+    toast(`已清除 ${item.name} 的快照，下次同步会完整扫描重建基线`)
     await load()
   } catch (err) {
     toast(errorMessage(err), 'error')
@@ -263,7 +264,34 @@ async function showDiff(item) {
           <div class="text-caption text-medium-emphasis mt-1">下次自动扫描：{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</div>
         </VCard>
       </VCol>
-      <VCol cols="12" md="8">
+      <VCol cols="12" md="4">
+        <VCard variant="tonal" class="pa-4 h-100" title="按小时聚合，统计最近 24 小时全部实例的运行结果；扫描数为历次扫描累计，同一文件可能重复计数。">
+          <div class="d-flex align-center flex-wrap ga-2">
+            <VIcon icon="mdi-chart-box-outline" color="primary" size="20" />
+            <span class="text-subtitle-2 font-weight-medium">最近 24 小时</span>
+            <VSpacer />
+            <span class="text-caption text-medium-emphasis">{{ stats.runs || 0 }} 次运行</span>
+          </div>
+          <div class="d-flex flex-wrap justify-space-between mt-2" style="gap: 4px 16px">
+            <div>
+              <div class="text-caption text-medium-emphasis">扫描文件</div>
+              <div class="text-h6">{{ stats.scanned || 0 }}</div>
+            </div>
+            <div>
+              <div class="text-caption text-medium-emphasis">写入 STRM</div>
+              <div class="text-h6">{{ stats.media_written || 0 }}</div>
+            </div>
+            <div>
+              <div class="text-caption text-medium-emphasis">上传 115</div>
+              <div class="text-h6">{{ stats.uploaded || 0 }}</div>
+            </div>
+          </div>
+          <div class="text-caption text-medium-emphasis mt-2">
+            附件 {{ stats.sidecar_written || 0 }} · 失败 {{ stats.failed || 0 }} · 跳过 {{ stats.skipped || 0 }}
+          </div>
+        </VCard>
+      </VCol>
+      <VCol cols="12" md="4">
         <VCard variant="tonal" class="pa-4 h-100">
           <div class="d-flex align-center flex-wrap ga-2 mb-2">
             <VIcon icon="mdi-account-circle-outline" color="primary" size="20" />
@@ -273,16 +301,14 @@ async function showDiff(item) {
             <VChip size="x-small" variant="tonal" color="info">签到：{{ account?.checkin?.label || '内置 u115 不支持签到' }}</VChip>
           </div>
           <template v-if="account?.available">
-            <div class="d-flex align-center ga-2 mb-2">
+            <div class="d-flex align-center ga-2">
               <span class="text-body-2 font-weight-medium">{{ account.user_name || '—' }}</span>
               <span v-if="account.user_id" class="text-caption text-medium-emphasis">UID {{ account.user_id }}</span>
             </div>
-            <div class="text-caption text-medium-emphasis mb-1">
-              存储空间：已用 {{ accountSpace.used_text || formatBytes(accountSpace.used) }} / 共 {{ accountSpace.total_text || formatBytes(accountSpace.total) }}
-              <span class="ms-2">剩余 {{ accountSpace.remain_text || formatBytes(accountSpace.remain) }}</span>
+            <div class="text-caption text-medium-emphasis mt-1">
+              已用 {{ accountSpace.used_text || formatBytes(accountSpace.used) }} / {{ accountSpace.total_text || formatBytes(accountSpace.total) }} · 剩余 {{ accountSpace.remain_text || formatBytes(accountSpace.remain) }} · {{ accountPercent }}%
             </div>
-            <VProgressLinear :model-value="accountPercent" color="primary" height="6" rounded />
-            <div class="text-caption text-medium-emphasis mt-1">已用 {{ accountPercent }}%</div>
+            <VProgressLinear :model-value="accountPercent" color="primary" height="6" rounded class="mt-1" />
           </template>
           <div v-else class="text-body-2 text-medium-emphasis">{{ account?.message || '未连接 115 存储' }}</div>
         </VCard>
@@ -313,40 +339,34 @@ async function showDiff(item) {
 
           <VCard v-if="selectedInstance" variant="tonal" class="mt-3">
             <VCardText>
-              <div class="d-flex align-center flex-wrap ga-2 mb-3">
-                <div class="text-subtitle-1 font-weight-medium">{{ selectedInstance.name }}</div>
+              <div class="d-flex align-center flex-wrap ga-2 mb-2">
                 <VChip size="small" :color="selectedInstance.enabled ? 'success' : 'grey'">{{ selectedInstance.enabled ? '启用' : '禁用' }}</VChip>
                 <VChip size="small" variant="tonal">{{ directionLabel(selectedInstance.direction) }}</VChip>
                 <VChip v-if="selectedInstance.mp_target" size="small" color="secondary" variant="tonal">MP整理目标目录</VChip>
+                <template v-if="lastRunOf(selectedInstance)">
+                  <VChip size="small" :color="lastRunOf(selectedInstance).success ? 'success' : 'error'" variant="tonal">
+                    最近运行{{ lastRunOf(selectedInstance).success ? '成功' : '失败' }} · {{ formatTime(lastRunOf(selectedInstance).finished_at) }}
+                  </VChip>
+                  <span class="text-caption text-medium-emphasis">{{ runSummary(lastRunOf(selectedInstance)) }}</span>
+                </template>
+                <VChip v-else size="small" variant="tonal">尚未运行</VChip>
                 <VSpacer />
                 <VBtn size="small" color="primary" variant="tonal" :disabled="!selectedInstance.enabled" @click="runInstance(selectedInstance)">立即同步</VBtn>
                 <VBtn size="small" variant="tonal" @click="showDiff(selectedInstance)">目录对比</VBtn>
-                <VBtn v-if="selectedInstance.direction === 'cloud_to_local'" size="small" variant="text" @click="resetCursor(selectedInstance)">重置游标</VBtn>
+                <VBtn v-if="selectedInstance.direction === 'cloud_to_local'" size="small" variant="text" @click="clearSnapshot(selectedInstance)">清除快照</VBtn>
               </div>
               <VRow dense>
-                <VCol cols="12" md="3">
+                <VCol cols="12" :md="selectedInstance.direction === 'cloud_to_local' ? 4 : 6">
                   <div class="text-caption text-medium-emphasis">来源</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.source_path || '—' }}</div>
                 </VCol>
-                <VCol cols="12" md="3">
+                <VCol cols="12" :md="selectedInstance.direction === 'cloud_to_local' ? 4 : 6">
                   <div class="text-caption text-medium-emphasis">目标</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.target_path || '—' }}</div>
                 </VCol>
-                <VCol v-if="selectedInstance.direction === 'cloud_to_local'" cols="6" md="3">
-                  <div class="text-caption text-medium-emphasis">更新时间游标</div>
-                  <div class="text-body-2">{{ selectedInstance.cursor ? formatTimestamp(selectedInstance.cursor) : '首次全量' }}</div>
-                </VCol>
-                <VCol v-if="selectedInstance.direction === 'cloud_to_local'" cols="6" md="3">
+                <VCol v-if="selectedInstance.direction === 'cloud_to_local'" cols="12" md="4">
                   <div class="text-caption text-medium-emphasis">下次自动扫描</div>
                   <div class="text-body-2">{{ selectedInstance.next_run_at ? formatTimestamp(selectedInstance.next_run_at) : '—' }}</div>
-                </VCol>
-                <VCol cols="12" :md="selectedInstance.direction === 'cloud_to_local' ? 12 : 6">
-                  <div class="text-caption text-medium-emphasis">最近运行</div>
-                  <div v-if="lastRunOf(selectedInstance)" class="text-body-2">
-                    {{ lastRunOf(selectedInstance).success ? '成功' : '失败' }} · {{ formatTime(lastRunOf(selectedInstance).finished_at) }}
-                    <span class="text-caption" :class="lastRunOf(selectedInstance).success ? 'text-medium-emphasis' : 'text-error'">（{{ runSummary(lastRunOf(selectedInstance)) }}）</span>
-                  </div>
-                  <div v-else class="text-body-2 text-medium-emphasis">尚未运行</div>
                 </VCol>
               </VRow>
             </VCardText>

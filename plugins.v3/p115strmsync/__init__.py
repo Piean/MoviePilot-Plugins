@@ -88,7 +88,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "3.2.0"
+    plugin_version = "3.2.1"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -325,7 +325,8 @@ class P115StrmSync(_PluginBase):
             {"path": "/run", "endpoint": self.api_run, "methods": ["POST"], "auth": "bear", "summary": "立即同步"},
             {"path": "/directory_diff", "endpoint": self.api_directory_diff, "methods": ["POST"], "auth": "bear", "summary": "对比同步实例目录差异"},
             {"path": "/browse_dir", "endpoint": self.api_browse_dir, "methods": ["POST"], "auth": "bear", "summary": "目录选择器：列出本地或 115 子目录"},
-            {"path": "/reset_cursor", "endpoint": self.api_reset_cursor, "methods": ["POST"], "auth": "bear", "summary": "重置实例同步游标为 0"},
+            {"path": "/clear_snapshot", "endpoint": self.api_clear_snapshot, "methods": ["POST"], "auth": "bear", "summary": "清除实例快照，下次同步完整重建基线"},
+            {"path": "/reset_cursor", "endpoint": self.api_reset_cursor, "methods": ["POST"], "auth": "bear", "summary": "兼容接口：清除快照并重置旧游标"},
             {
                 "path": "/redirect_url",
                 "endpoint": self.api_redirect_url,
@@ -451,6 +452,7 @@ class P115StrmSync(_PluginBase):
             "account": account,
             "instances": instances,
             "runs": runs,
+            "stats_24h": self._state_store.recent_stats(24),
             "capabilities": {
                 "checkin": False,
                 "checkin_reason": "当前绑定的是 MP 内置 u115（OAuth 开放接口），它不提供 115 签到接口，因此签到开关不可开启。",
@@ -484,7 +486,7 @@ class P115StrmSync(_PluginBase):
             self._spawn_run(item.id, trigger="manual")
         return {"success": True, "message": "已提交后台同步", "started": [item.id for item in targets]}
 
-    def api_reset_cursor(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    def api_clear_snapshot(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         payload = payload if isinstance(payload, dict) else {}
         instance_id = str(payload.get("instance_id") or "").strip()
         instance = next((item for item in self._config.instances if item.id == instance_id), None)
@@ -492,8 +494,24 @@ class P115StrmSync(_PluginBase):
             return {"success": False, "message": "同步实例不存在"}
         if self._state_store is None:
             self._state_store = SyncStateStore(self, logger=logger)
+        if self._snapshot_store is None:
+            try:
+                self._snapshot_store = SnapshotStore(self, logger=logger)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"P115StrmSync 初始化快照目录失败：{exc}")
+                return {"success": False, "message": f"无法访问快照目录：{exc}"}
+        self._snapshot_store.clear(instance.id)
         self._state_store.reset_cursor(instance)
-        return {"success": True, "message": "已重置游标为 0，下次同步将从最早重新扫描", "instance_id": instance.id}
+        logger.info(f"P115StrmSync 已清除快照并重置旧游标：{instance.name}")
+        return {
+            "success": True,
+            "message": "已清除快照；下次同步将完整扫描并重建基线（旧游标已重置）",
+            "instance_id": instance.id,
+        }
+
+    def api_reset_cursor(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """旧版前端兼容入口：等同清除快照，避免只重置游标导致快照仍被直接使用。"""
+        return self.api_clear_snapshot(payload)
 
     def api_directory_diff(self, payload: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         payload = payload if isinstance(payload, dict) else {}
@@ -722,7 +740,8 @@ class P115StrmSync(_PluginBase):
         previous = None
         if self._snapshot_store is not None:
             previous = self._snapshot_store.load(instance.id)
-        use_snapshot = bool(previous) and cursor > 0
+        # 快照是增量的权威；只要存在完整基线就直接对比。
+        use_snapshot = bool(previous)
         if use_snapshot:
             new_snapshot = adapter.snapshot_cloud_files(storage_id, instance.source_path, previous)
             changes = compare_snapshots(previous, new_snapshot)
@@ -755,7 +774,8 @@ class P115StrmSync(_PluginBase):
             cursor=cursor,
             trigger=trigger,
             only_paths=None,
-            bypass_cursor=trigger == "manual",
+            # 没有快照就是完整重建基线；不再让旧更新时间游标过滤。
+            bypass_cursor=True,
             bypass_age_guard=bypass_age,
             update_cursor=True,
         )
