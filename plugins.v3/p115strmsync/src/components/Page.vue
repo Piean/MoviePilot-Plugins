@@ -336,7 +336,7 @@ async function showDiff(item) {
                 <VBtn v-if="selectedInstance.direction === 'cloud_to_local'" size="small" variant="text" @click="clearSnapshot(selectedInstance)">清除快照</VBtn>
               </div>
               <VRow dense>
-                <VCol cols="12" md="4">
+                <VCol cols="12" md="3">
                   <div class="text-caption text-medium-emphasis">来源</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.source_path || '—' }}</div>
                 </VCol>
@@ -344,41 +344,24 @@ async function showDiff(item) {
                   <div class="text-caption text-medium-emphasis">目标</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.target_path || '—' }}</div>
                 </VCol>
-                <VCol cols="12" md="4">
+                <VCol cols="12" md="2">
                   <template v-if="selectedInstance.direction === 'cloud_to_local'">
                     <div class="text-caption text-medium-emphasis">下次自动扫描</div>
-                    <div class="text-body-2">{{ selectedInstance.next_run_at ? formatTimestamp(selectedInstance.next_run_at) : '—' }}</div>
+                    <div class="text-body-2 text-no-wrap">{{ selectedInstance.next_run_at ? formatTimestamp(selectedInstance.next_run_at) : '—' }}</div>
                   </template>
                   <template v-else>
                     <div class="text-caption text-medium-emphasis">触发方式</div>
                     <div class="text-body-2">本地实时监听</div>
                   </template>
                 </VCol>
-              </VRow>
-              <VRow dense class="mt-2">
-                <VCol cols="6" md="2">
-                  <div class="text-caption text-medium-emphasis">快照文件</div>
-                  <div class="text-body-2">{{ selectedInstance.direction === 'cloud_to_local' && selectedInstance.snapshot_count != null ? selectedInstance.snapshot_count : '—' }}</div>
-                </VCol>
-                <VCol cols="6" md="2">
-                  <div class="text-caption text-medium-emphasis">24h 扫描</div>
-                  <div class="text-body-2">{{ selectedStats.scanned || 0 }}</div>
-                </VCol>
-                <VCol cols="6" md="2">
-                  <div class="text-caption text-medium-emphasis">24h 新增</div>
-                  <div class="text-body-2">{{ selectedStats.new_files || 0 }}</div>
-                </VCol>
-                <VCol cols="6" md="2">
-                  <div class="text-caption text-medium-emphasis">24h 同步</div>
-                  <div class="text-body-2">{{ syncCount(selectedStats, selectedInstance.direction) }}</div>
-                </VCol>
-                <VCol cols="6" md="2">
-                  <div class="text-caption text-medium-emphasis">24h 跳过</div>
-                  <div class="text-body-2">{{ selectedStats.skipped || 0 }}</div>
-                </VCol>
-                <VCol cols="6" md="2">
-                  <div class="text-caption text-medium-emphasis">24h 失败</div>
-                  <div class="text-body-2">{{ selectedStats.failed || 0 }}</div>
+                <VCol cols="12" md="3">
+                  <div class="text-caption text-medium-emphasis">24H 同步统计</div>
+                  <div class="text-body-2 d-flex flex-wrap" style="gap: 2px 10px">
+                    <span class="text-no-wrap">快照文件 {{ selectedInstance.direction === 'cloud_to_local' && selectedInstance.snapshot_count != null ? selectedInstance.snapshot_count : '—' }}</span>
+                    <span class="text-no-wrap">新增 {{ selectedStats.new_files || 0 }}</span>
+                    <span class="text-no-wrap">同步 {{ syncCount(selectedStats, selectedInstance.direction) }}</span>
+                    <span class="text-no-wrap">失败 {{ selectedStats.failed || 0 }}</span>
+                  </div>
                 </VCol>
               </VRow>
             </VCardText>
