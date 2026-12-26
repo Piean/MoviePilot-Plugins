@@ -63,6 +63,13 @@ function formatTimestamp(seconds) {
   return Number.isNaN(date.getTime()) ? String(seconds) : date.toLocaleString()
 }
 
+function formatMinuteTimestamp(seconds) {
+  if (!seconds) return '—'
+  const date = new Date(Number(seconds) * 1000)
+  if (Number.isNaN(date.getTime())) return String(seconds)
+  return date.toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
 function formatBytes(value) {
   const n = Number(value || 0)
   if (!Number.isFinite(n) || n <= 0) return '—'
@@ -257,7 +264,7 @@ async function showDiff(item) {
 </script>
 
 <template>
-  <div class="pa-5" style="max-width: 1200px; margin: 0 auto">
+  <div class="pa-5" style="max-width: 1040px; margin: 0 auto">
     <div class="d-flex align-center ga-3 mb-4">
       <div>
         <div class="text-h6">115 STRM 同步助手</div>
@@ -288,12 +295,12 @@ async function showDiff(item) {
             <VChip size="small" :color="overview?.enabled ? 'success' : 'grey'" class="ms-1">{{ overview?.enabled ? '已启用' : '未启用' }}</VChip>
           </div>
           <div class="d-flex align-center justify-space-between flex-wrap ga-2 text-body-2 mt-3">
-            <span>运行实例：{{ enabledCount() }} 个启用 / {{ instances.length }} 个</span>
+            <span>运行实例：{{ enabledCount() }} 启用 / {{ instances.length }} 个</span>
             <span>MP整理监听：{{ overview?.mp_transfer_listen ? '已开启' : '未开启' }}</span>
           </div>
           <div class="d-flex align-center justify-space-between flex-wrap ga-2 text-body-2 mt-1">
-            <span>运行方式：自适应扫描 5 / 10 / 15 / 30 分钟</span>
-            <span>下次自动扫描：{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</span>
+            <span>运行方式：自适应 5/10/15/30 分钟</span>
+            <span>下次自动扫描：{{ nextScheduledTime() ? formatMinuteTimestamp(nextScheduledTime()) : '—' }}</span>
           </div>
         </VCard>
       </VCol>

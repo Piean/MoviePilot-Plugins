@@ -229,9 +229,8 @@ def test_strm_url_and_filename_formatting():
         base_url="http://mp.test/redirect", url_format="pickname", url_encode=True,
     )
     assert "file_name=%E5%BD%B1%E7%89%87%2001.mkv" in url
-    assert fmt.build_strm_filename(file_name="movie.mkv", file_path="/115/movie.mkv", file_id="1", template_enabled=False, filename_template="", filename_template_custom="") == "movie.strm"
-    assert fmt.build_strm_filename(file_name="movie.iso", file_path="/115/movie.iso", file_id="1", template_enabled=False, filename_template="", filename_template_custom="") == "movie.iso.strm"
-    assert fmt.build_strm_filename(file_name="movie.mkv", file_path="/115/movie.mkv", file_id="1", template_enabled=True, filename_template="{{ file_stem }}-{{ file_id }}{{ file_suffix }}.strm", filename_template_custom="") == "movie-1.mkv.strm"
+    assert fmt.build_strm_filename(file_name="movie.mkv", file_path="/115/movie.mkv", file_id="1") == "movie.strm"
+    assert fmt.build_strm_filename(file_name="movie.iso", file_path="/115/movie.iso", file_id="1") == "movie.iso.strm"
     assert fmt.is_temp_cloud_path("/115/Media/mp-transfer-abc/movie.mkv")
     assert not fmt.is_temp_cloud_path("/115/Media/Movie.mkv")
 

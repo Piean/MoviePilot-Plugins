@@ -102,9 +102,6 @@ function normalizeConfig(raw) {
     bluray_mode: value.bluray_mode === 'largest_m2ts' ? 'largest_m2ts' : 'skip',
     url_format: value.url_format === 'pickname' ? 'pickname' : 'pickcode',
     url_encode: Boolean(value.url_encode),
-    filename_template_enabled: Boolean(value.filename_template_enabled),
-    filename_template: typeof value.filename_template === 'string' ? value.filename_template : '',
-    filename_template_custom: typeof value.filename_template_custom === 'string' ? value.filename_template_custom : '',
     moviepilot_address: typeof value.moviepilot_address === 'string' ? value.moviepilot_address : '',
     instances: hasInstanceList ? rawInstances.map(normalizeInstance) : [newInstance()],
   }
@@ -309,9 +306,6 @@ function save() {
     bluray_mode: config.bluray_mode,
     url_format: config.url_format,
     url_encode: Boolean(config.url_encode),
-    filename_template_enabled: Boolean(config.filename_template_enabled),
-    filename_template: String(config.filename_template || ''),
-    filename_template_custom: String(config.filename_template_custom || ''),
     moviepilot_address: String(config.moviepilot_address || '').trim(),
     instances: config.instances.map(item => ({
       id: item.id,
@@ -343,7 +337,7 @@ function save() {
           <VIcon icon="mdi-cog-outline" color="primary" size="20" class="me-2" />
           <span class="text-subtitle-1 font-weight-medium">基础</span>
         </div>
-        <VRow dense align="center">
+        <VRow align="center">
           <VCol cols="6" sm="3">
             <VSwitch v-model="config.enabled" color="primary" label="启用插件" hide-details="auto" />
           </VCol>
@@ -401,7 +395,7 @@ function save() {
           </VCol>
         </VRow>
 
-        <VRow dense align="center" class="mt-3">
+        <VRow align="center" class="mt-3">
           <VCol cols="12" md="4">
             <VSelect v-model="config.bluray_mode" :items="blurayOptions" item-title="title" item-value="value" label="蓝光原盘 / ISO" hide-details="auto" />
           </VCol>
@@ -409,7 +403,7 @@ function save() {
             <VSelect v-model="config.url_format" :items="urlFormatOptions" item-title="title" item-value="value" label="STRM URL 格式" hide-details="auto" />
           </VCol>
           <VCol cols="12" md="4">
-            <div class="d-flex align-center ga-4">
+            <div class="d-flex align-center flex-wrap ga-6">
               <VSwitch v-model="config.url_encode" color="primary" label="URL 编码" hide-details="auto" />
               <VSwitch v-model="config.scrape_enabled" color="primary" label="自动刮削" hide-details="auto" />
             </div>
@@ -439,32 +433,6 @@ function save() {
 
     <VCard variant="outlined" class="mb-3">
       <VCardText>
-        <div class="d-flex align-center flex-wrap ga-2 mb-2">
-          <VIcon icon="mdi-code-braces" color="primary" size="20" />
-          <span class="text-subtitle-1 font-weight-medium">自定义文件名模板</span>
-          <span class="text-caption text-medium-emphasis">留空使用默认规则</span>
-        </div>
-
-        <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
-
-        <template v-if="config.filename_template_enabled">
-          <div class="text-caption text-medium-emphasis mt-2 mb-1">
-            文件名模板变量：file_name、file_path、file_stem、file_suffix、file_id、ext。过滤器：upper、lower、urlencode、path_encode、sanitize。
-          </div>
-          <VRow dense>
-            <VCol cols="12" md="6">
-              <VTextField v-model="config.filename_template" label="文件名基础模板" hide-details="auto" />
-            </VCol>
-            <VCol cols="12" md="6">
-              <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext => template）" rows="1" auto-grow max-rows="4" hide-details="auto" />
-            </VCol>
-          </VRow>
-        </template>
-      </VCardText>
-    </VCard>
-
-    <VCard variant="outlined" class="mb-3">
-      <VCardText>
         <div class="d-flex align-center flex-wrap ga-2 mb-3">
           <VIcon icon="mdi-swap-horizontal" color="primary" size="20" />
           <span class="text-subtitle-1 font-weight-medium">同步实例</span>
@@ -486,13 +454,16 @@ function save() {
                 <VSelect v-model="item.direction" :items="directionOptions" item-title="title" item-value="value" label="同步方向" hide-details="auto" @update:model-value="onDirectionChange(item)" />
               </VCol>
               <VCol cols="12" md="2">
-                <VSwitch
-                  :model-value="item.enabled"
-                  color="primary"
-                  label="启用"
-                  hide-details="auto"
-                  @update:model-value="value => { item.enabled = Boolean(value); clearError(item.id) }"
-                />
+                <VBtn
+                  size="small"
+                  variant="tonal"
+                  rounded="pill"
+                  :color="item.enabled ? 'success' : 'grey'"
+                  :prepend-icon="item.enabled ? 'mdi-check-circle-outline' : 'mdi-circle-outline'"
+                  @click="item.enabled = !item.enabled; clearError(item.id)"
+                >
+                  {{ item.enabled ? '已启用' : '未启用' }}
+                </VBtn>
               </VCol>
               <VCol cols="12" md="3">
                 <div class="d-flex justify-end align-center ga-1">

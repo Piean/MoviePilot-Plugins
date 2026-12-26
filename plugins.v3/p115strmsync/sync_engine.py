@@ -539,9 +539,6 @@ class SyncEngine:
             file_name=name,
             file_path=cloud_path,
             file_id=file_id,
-            template_enabled=self._config.filename_template_enabled,
-            filename_template=self._config.filename_template,
-            filename_template_custom=self._config.filename_template_custom,
         )
         strm_path = _safe_local_path(instance.target_path, str(PurePosixPath(relative).parent / strm_name))
         url = build_strm_url(
@@ -704,9 +701,6 @@ class SyncEngine:
             file_name=name,
             file_path=target_path,
             file_id=file_id,
-            template_enabled=cfg.filename_template_enabled,
-            filename_template=cfg.filename_template,
-            filename_template_custom=cfg.filename_template_custom,
         )
         strm_path = local_path.parent / strm_name
         url = build_strm_url(

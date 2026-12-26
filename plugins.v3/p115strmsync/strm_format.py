@@ -1,7 +1,7 @@
 """
 STRM URL / 文件名格式化。
 
-URL 固定使用插件 302 redirect_url（pickcode / pickname）；文件名支持可选模板。
+URL 固定使用插件 302 redirect_url（pickcode / pickname）；文件名使用默认规则。
 """
 from __future__ import annotations
 
@@ -131,26 +131,8 @@ def build_strm_filename(
     file_name: str,
     file_path: str,
     file_id: str,
-    template_enabled: bool,
-    filename_template: str,
-    filename_template_custom: str,
 ) -> str:
     """返回原始媒体文件名对应的本地 .strm 文件名。"""
-    if template_enabled:
-        ext = Path(file_name).suffix.lower().lstrip(".")
-        template = pick_template(filename_template or "", filename_template_custom, ext)
-        variables = {
-            "file_name": file_name,
-            "file_path": file_path,
-            "file_stem": Path(file_name).stem,
-            "file_suffix": Path(file_name).suffix,
-            "file_id": file_id,
-            "ext": ext,
-        }
-        rendered = render_template(template, variables)
-        if rendered:
-            return rendered
-
     suffix = Path(file_name).suffix.lower()
     stem = Path(file_name).stem
     if suffix == ".iso":

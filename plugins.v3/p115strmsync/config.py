@@ -207,9 +207,6 @@ class PluginConfig:
 
     url_format: str = "pickcode"
     url_encode: bool = False
-    filename_template_enabled: bool = False
-    filename_template: str = ""
-    filename_template_custom: str = ""
     moviepilot_address: str = ""
 
     instances: list[SyncInstance] = field(default_factory=list)
@@ -273,9 +270,6 @@ class PluginConfig:
             bluray_mode=bluray_mode,
             url_format=url_format,
             url_encode=as_bool(raw.get("url_encode"), False),
-            filename_template_enabled=as_bool(raw.get("filename_template_enabled"), False),
-            filename_template=clean_text(raw.get("filename_template")),
-            filename_template_custom=clean_text(raw.get("filename_template_custom")),
             moviepilot_address=clean_text(raw.get("moviepilot_address")),
             instances=instances,
         )
@@ -295,9 +289,6 @@ class PluginConfig:
             "bluray_mode": self.bluray_mode,
             "url_format": self.url_format,
             "url_encode": bool(self.url_encode),
-            "filename_template_enabled": bool(self.filename_template_enabled),
-            "filename_template": self.filename_template,
-            "filename_template_custom": self.filename_template_custom,
             "moviepilot_address": self.moviepilot_address,
             "instances": [item.to_dict() for item in self.instances],
         }

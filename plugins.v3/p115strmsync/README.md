@@ -1,9 +1,10 @@
 # 115 STRM同步助手（P115StrmSync）
 
-MoviePilot V3 插件，作者 Piean，版本 3.2.5。
+MoviePilot V3 插件，作者 Piean，版本 3.2.6。
 
 ## 更新
 
+- v3.2.6：自定义文件名模板功能完全移除；基础设置行与 URL 编码/自动刮削行增加间距；实例启用改为胶囊按钮；查看数据页进一步收窄至 1040px，状态卡两行保持不换行。
 - v3.2.5：状态卡两行左右对齐；清除快照按钮改 tonal；目录选择器主页/上一级图标互换；实例统计区右对齐；总览限宽 1200px、目录对比弹窗宽度 620px。
 - v3.2.4：实例的 24H 统计按方向精选并保持单行；运行记录按要求调整两方向列，115→本地“下载”对应同目录附件下载数。
 - v3.2.3：实例信息卡合并为单行：来源 / 目标 / 下次自动扫描 / 24H 同步统计；统计只保留 快照文件、新增、同步、失败。
@@ -63,7 +64,6 @@ MoviePilot V3 插件，作者 Piean，版本 3.2.5。
   - `largest_m2ts`（实验）：每个原盘目录只取最大的 `.m2ts` 分片生成一个 STRM，无菜单/章节/多音轨，仅适合能播单片的客户端。
   - 完整蓝光原盘 / ISO 播放请使用 FUSE / CloudDrive2 挂载，让媒体服务器直接读取本地目录树。
 - URL：`url_format`（pickcode/pickname）、`url_encode`（已移除自定义 URL 模板）。
-- 文件名：`filename_template_enabled/filename_template/filename_template_custom`。
 - `moviepilot_address`：默认自动取 MP 的 `APP_DOMAIN`，也可手工覆盖。
 
 ### 同步实例
