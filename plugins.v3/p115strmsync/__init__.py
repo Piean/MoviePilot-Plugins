@@ -88,7 +88,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "3.2.1"
+    plugin_version = "3.2.2"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -283,23 +283,43 @@ class P115StrmSync(_PluginBase):
 
     # ------------------------------------------------------------------ transfer events
     @_event_register([EventType.TransferComplete] if EventType is not None else [])
+    def _match_transfer_instance(self, paths: list[str], dir_path: str) -> tuple[Optional[SyncInstance], list[str]]:
+        """按整理目录匹配源目录包含它的启用实例；多个匹配时取来源路径最长（最具体）的。"""
+        best: Optional[SyncInstance] = None
+        best_paths: list[str] = []
+        best_len = -1
+        for instance in self._config.enabled_instances():
+            if instance.direction != DIRECTION_CLOUD_TO_LOCAL:
+                continue
+            if not dir_path or not _is_under(instance.source_path, dir_path):
+                continue
+            matched = [path for path in paths if _is_under(instance.source_path, path)]
+            if not matched:
+                matched = [dir_path]
+            if len(instance.source_path) > best_len:
+                best = instance
+                best_paths = matched
+                best_len = len(instance.source_path)
+        return best, best_paths
+
     def _on_transfer_complete(self, event: Any) -> None:
-        if not self.get_state():
+        if not self.get_state() or not self._config.mp_transfer_listen:
             return
         targets = extract_transfer_targets(getattr(event, "event_data", None))
         if not targets.get("success") or not targets.get("paths"):
             return
         event_storage = str(targets.get("storage") or "")
+        if not self._storage_matches(event_storage):
+            return
         paths = list(targets.get("paths") or [])
-        for instance in self._config.enabled_instances():
-            if instance.direction != DIRECTION_CLOUD_TO_LOCAL or not instance.mp_target:
-                continue
-            if not self._storage_matches(event_storage):
-                continue
-            matched = [path for path in paths if _is_under(instance.source_path, path)]
-            if not matched:
-                continue
-            self._spawn_run(instance.id, trigger="mp_event", only_paths=matched)
+        dir_path = str(targets.get("dir_path") or "")
+        instance, matched = self._match_transfer_instance(paths, dir_path)
+        if instance is None or not matched:
+            return
+        logger.info(
+            f"P115StrmSync MP整理监听匹配 {instance.name}：整理目录={dir_path}，仅同步事件路径"
+        )
+        self._spawn_run(instance.id, trigger="mp_event", only_paths=matched)
 
     def _storage_matches(self, event_storage: str) -> bool:
         if not event_storage:
@@ -436,10 +456,21 @@ class P115StrmSync(_PluginBase):
             data["cursor"] = self._state_store.cursor_for(item)
             data["last_run"] = last_by_instance.get(item.id)
             data["next_run_at"] = self._state_store.next_due(item.id)
+            data["stats_24h"] = self._state_store.recent_stats(24, instance_id=item.id)
+            meta = self._state_store.snapshot_meta(item.id)
+            if not meta and item.direction == DIRECTION_CLOUD_TO_LOCAL and self._snapshot_store is not None:
+                # 旧版本只有快照 JSON、没有计数元数据：首次总览时补齐一次并缓存进 state。
+                snapshot = self._snapshot_store.load(item.id)
+                if isinstance(snapshot, dict):
+                    meta = {"count": len(snapshot), "saved_at": 0}
+                    self._state_store.set_snapshot_meta(item.id, len(snapshot), 0)
+            data["snapshot_count"] = meta.get("count") if meta else None
+            data["snapshot_saved_at"] = meta.get("saved_at") if meta else None
             instances.append(data)
         return {
             "enabled": self.get_state(),
             "config_enabled": bool(self._config.enabled),
+            "mp_transfer_listen": bool(self._config.mp_transfer_listen),
             "adaptive_policy": "5/10/15/30 分钟（按快照文件数 100/500/1000 分档）",
             "storage": {
                 "configured_id": self._config.storage_id,
@@ -501,6 +532,7 @@ class P115StrmSync(_PluginBase):
                 logger.warning(f"P115StrmSync 初始化快照目录失败：{exc}")
                 return {"success": False, "message": f"无法访问快照目录：{exc}"}
         self._snapshot_store.clear(instance.id)
+        self._state_store.clear_snapshot_meta(instance.id)
         self._state_store.reset_cursor(instance)
         logger.info(f"P115StrmSync 已清除快照并重置旧游标：{instance.name}")
         return {
@@ -762,6 +794,7 @@ class P115StrmSync(_PluginBase):
                 bypass_age_guard=bypass_age,
                 update_cursor=True,
             )
+            result.new_files = len(changes.get("added", []))
             if result.success and self._snapshot_store is not None:
                 self._save_snapshot(instance, new_snapshot, result.deferred)
             return result
@@ -779,6 +812,8 @@ class P115StrmSync(_PluginBase):
             bypass_age_guard=bypass_age,
             update_cursor=True,
         )
+        if result.success:
+            result.new_files = result.scanned
         if result.success and self._snapshot_store is not None:
             latest = getattr(result, "latest_snapshot", None)
             if isinstance(latest, dict) and latest:
@@ -795,6 +830,9 @@ class P115StrmSync(_PluginBase):
         }
         if not self._snapshot_store.save(instance.id, cleaned):
             logger.warning(f"P115StrmSync 保存快照失败：{instance.name}")
+            return
+        if self._state_store is not None:
+            self._state_store.set_snapshot_meta(instance.id, len(cleaned), time.time())
 
     @staticmethod
     def _failed_result(instance: SyncInstance, trigger: str, cursor: int, error: str, started: float) -> SyncRunResult:
@@ -837,7 +875,7 @@ class P115StrmSync(_PluginBase):
     def _log_result(self, result: SyncRunResult) -> None:
         logger.info(
             f"P115StrmSync {result.instance_name or result.instance_id} [{result.trigger}] "
-            f"success={result.success} 扫描={result.scanned} 生成STRM={result.media_written} "
+            f"success={result.success} 扫描={result.scanned} 新增={result.new_files} 生成STRM={result.media_written} "
             f"已存在={result.media_unchanged} 附件={result.sidecar_written} 上传={result.uploaded} "
             f"失败={result.failed} 跳过={result.skipped}（游标={result.cursor_skipped} 年龄={result.age_deferred}） "
             f"耗时={result.duration_ms}ms"

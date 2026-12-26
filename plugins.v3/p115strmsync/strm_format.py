@@ -1,8 +1,7 @@
 """
 STRM URL / 文件名格式化。
 
-支持默认 pickcode/pickname URL，以及原 115 STRM 助手风格的 Jinja2
-模板（有 Jinja2 时）或简单 {{ 变量 | 过滤器 }} 兼容模式。
+URL 固定使用插件 302 redirect_url（pickcode / pickname）；文件名支持可选模板。
 """
 from __future__ import annotations
 
@@ -116,22 +115,9 @@ def build_strm_url(
     base_url: str,
     url_format: str,
     url_encode: bool,
-    url_template_enabled: bool,
-    url_template: str,
-    url_template_custom: str,
 ) -> str:
-    """返回 STRM 文件内容（URL 文本）。"""
-    ext = Path(file_name).suffix.lower().lstrip(".")
-    if url_template_enabled:
-        template = pick_template(url_template or "", url_template_custom, ext)
-        rendered = render_template(
-            template,
-            _url_variables(pickcode, file_name, file_path, file_id, base_url),
-        )
-        if rendered:
-            return rendered
-
-    # 默认 URL：本插件的 302 跳转接口（只传 pickcode，不传 Cookie）
+    """返回 STRM 文件内容（URL 文本）。默认走插件 302 跳转接口。"""
+    # URL：本插件的 302 跳转接口（只传 pickcode，不传 Cookie）
     base = (base_url or "").strip().rstrip("/")
     url = f"{base}?pickcode={pickcode}"
     if url_format == "pickname":

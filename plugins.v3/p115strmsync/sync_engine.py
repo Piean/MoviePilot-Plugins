@@ -240,6 +240,7 @@ class SyncRunResult:
     cursor_before: int = 0
     cursor_after: int = 0
     scanned: int = 0
+    new_files: int = 0
     media_written: int = 0
     media_unchanged: int = 0
     sidecar_written: int = 0
@@ -366,9 +367,10 @@ class SyncEngine:
         result.success = bool(not result.error and result.failed == 0)
         if result.success and instance.direction == DIRECTION_CLOUD_TO_LOCAL and update_cursor:
             run_start = int(started)
-            # 对 MP整理目标目录，游标保留安全回看窗口：本次因“太新”跳过的文件下一轮还能补到。
+            # 全局 MP整理监听开启时，游标保留安全回看窗口：本次因“太新”跳过的文件下一轮还能补到。
             result.cursor_after = (
-                max(0, run_start - self._mp_grace) if instance.mp_target else run_start
+                max(0, run_start - self._mp_grace)
+                if self._config.mp_transfer_listen else run_start
             )
         return result
 
@@ -377,7 +379,7 @@ class SyncEngine:
         self, instance: SyncInstance, storage_id: str, only_paths: Optional[list[str]]
     ) -> tuple[list[Any], int]:
         root = instance.source_path
-        if only_paths:
+        if only_paths is not None:
             collected: dict[str, Any] = {}
             for raw in only_paths:
                 path = _norm_cloud(raw)
@@ -459,6 +461,8 @@ class SyncEngine:
                 continue
             file_type = classify_file(name, media_ext=media_ext, sidecar_ext=sidecar_ext)
             if not file_type:
+                # 之前这里静默跳过，导致“扫描 1、其它全 0”看不出原因。
+                result.skipped += 1
                 continue
             utime = _get(item, "modify_time")
             try:
@@ -467,8 +471,8 @@ class SyncEngine:
                 utime_int = None
             age = started - float(utime_int) if utime_int is not None else float("inf")
 
-            # 对 MP整理目标目录：非事件/非手动时，过新的文件要留给事件确认，历史文件用年龄兜底。
-            if instance.mp_target and not bypass_age_guard and age < self._mp_grace:
+            # 全局 MP整理监听开启时：非事件/非手动时，过新的文件要留给事件确认，历史文件用年龄兜底。
+            if self._config.mp_transfer_listen and not bypass_age_guard and age < self._mp_grace:
                 result.skipped += 1
                 result.age_deferred += 1
                 if len(result.deferred) < 10000:
@@ -548,12 +552,9 @@ class SyncEngine:
             base_url=self._base_url,
             url_format=self._config.url_format,
             url_encode=self._config.url_encode,
-            url_template_enabled=self._config.url_template_enabled,
-            url_template=self._config.url_template,
-            url_template_custom=self._config.url_template_custom,
         )
-        if not url or (not self._base_url and not self._config.url_template_enabled):
-            raise ValueError("STRM URL 为空（请检查 URL 模板或 MoviePilot 访问地址配置）")
+        if not url or not self._base_url:
+            raise ValueError("STRM URL 为空（请配置 MoviePilot 根地址）")
         try:
             changed = _atomic_write_text(strm_path, url)
         except Exception as exc:
@@ -642,6 +643,7 @@ class SyncEngine:
                 )
             except Exception as exc:
                 self._add_failure(result, local_path.as_posix(), str(exc))
+        result.new_files = result.uploaded
 
     def _upload_verify(self, storage_id: str, target_path: str, expected_size: int) -> Any:
         last = None
@@ -715,12 +717,9 @@ class SyncEngine:
             base_url=self._base_url,
             url_format=cfg.url_format,
             url_encode=cfg.url_encode,
-            url_template_enabled=cfg.url_template_enabled,
-            url_template=cfg.url_template,
-            url_template_custom=cfg.url_template_custom,
         )
-        if not url or (not self._base_url and not cfg.url_template_enabled):
-            raise ValueError("STRM URL 为空（请检查 URL 模板或 MoviePilot 访问地址配置）")
+        if not url or not self._base_url:
+            raise ValueError("STRM URL 为空（请配置 MoviePilot 根地址）")
         changed = _atomic_write_text(strm_path, url)
         if changed:
             result.media_written += 1

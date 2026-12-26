@@ -107,6 +107,15 @@ def normalize_cloud_path(value: Any) -> str:
     return text
 
 
+def path_contains(base: str, candidate: str) -> bool:
+    """判断目录 base 是否包含 candidate（包含自身）；仅用于实例来源冲突检测。"""
+    left = clean_text(base).replace("\\", "/").rstrip("/") or "/"
+    right = clean_text(candidate).replace("\\", "/").rstrip("/") or "/"
+    if left == "/":
+        return right.startswith("/")
+    return right == left or right.startswith(left + "/")
+
+
 @dataclass
 class SyncInstance:
     """一个独立的同步实例，只有一个方向。"""
@@ -117,7 +126,6 @@ class SyncInstance:
     direction: str = DIRECTION_CLOUD_TO_LOCAL
     source_path: str = ""
     target_path: str = ""
-    mp_target: bool = False
     start_time: int = 0
 
     @classmethod
@@ -131,11 +139,9 @@ class SyncInstance:
         if direction == DIRECTION_CLOUD_TO_LOCAL:
             source_path = normalize_cloud_path(data.get("source_path"))
             target_path = normalize_local_path(data.get("target_path"))
-            mp_target = as_bool(data.get("mp_target"), False)
         else:
             source_path = normalize_local_path(data.get("source_path"))
             target_path = normalize_cloud_path(data.get("target_path"))
-            mp_target = False
         start = max(0, as_int(data.get("start_time"), 0))
         return cls(
             id=instance_id,
@@ -144,7 +150,6 @@ class SyncInstance:
             direction=direction,
             source_path=source_path,
             target_path=target_path,
-            mp_target=mp_target,
             start_time=start,
         )
 
@@ -156,7 +161,6 @@ class SyncInstance:
             "direction": self.direction,
             "source_path": self.source_path,
             "target_path": self.target_path,
-            "mp_target": bool(self.mp_target and self.direction == DIRECTION_CLOUD_TO_LOCAL),
             "start_time": int(self.start_time),
         }
 
@@ -191,6 +195,8 @@ class PluginConfig:
     storage_id: str = ""
 
     scrape_enabled: bool = False
+    # 全局监听 MP TransferComplete 成功事件；按事件目录匹配来源实例（最长前缀优先）。
+    mp_transfer_listen: bool = False
     # 115 保留的文件类型（云→本地时生成 STRM；本地→115 时上传）
     cloud_extensions: tuple[str, ...] = split_extensions(DEFAULT_MEDIA_EXT)
     # 本地保留的文件类型（strm 固定；其余作为同目录附件下载，不参与上传回环）
@@ -201,9 +207,6 @@ class PluginConfig:
 
     url_format: str = "pickcode"
     url_encode: bool = False
-    url_template_enabled: bool = False
-    url_template: str = ""
-    url_template_custom: str = ""
     filename_template_enabled: bool = False
     filename_template: str = ""
     filename_template_custom: str = ""
@@ -218,6 +221,10 @@ class PluginConfig:
         if language not in {"zh", "en"}:
             language = DEFAULT_LANGUAGE
         raw_instances = raw.get("instances")
+        legacy_mp_listen = bool(
+            isinstance(raw_instances, list)
+            and any(isinstance(item, dict) and as_bool(item.get("mp_target"), False) for item in raw_instances)
+        )
         instances: list[SyncInstance] = []
         if isinstance(raw_instances, list):
             for index, item in enumerate(raw_instances[:MAX_INSTANCES]):
@@ -255,6 +262,10 @@ class PluginConfig:
             notify_language=language,
             storage_id=clean_text(raw.get("storage_id")),
             scrape_enabled=as_bool(raw.get("scrape_enabled"), False),
+            mp_transfer_listen=(
+                as_bool(raw.get("mp_transfer_listen"), False)
+                if "mp_transfer_listen" in raw else legacy_mp_listen
+            ),
             cloud_extensions=cloud_extensions,
             local_extensions=local_extensions,
             blacklist=split_lines(raw.get("blacklist")),
@@ -262,9 +273,6 @@ class PluginConfig:
             bluray_mode=bluray_mode,
             url_format=url_format,
             url_encode=as_bool(raw.get("url_encode"), False),
-            url_template_enabled=as_bool(raw.get("url_template_enabled"), False),
-            url_template=clean_text(raw.get("url_template")),
-            url_template_custom=clean_text(raw.get("url_template_custom")),
             filename_template_enabled=as_bool(raw.get("filename_template_enabled"), False),
             filename_template=clean_text(raw.get("filename_template")),
             filename_template_custom=clean_text(raw.get("filename_template_custom")),
@@ -279,6 +287,7 @@ class PluginConfig:
             "notify_language": self.notify_language,
             "storage_id": self.storage_id,
             "scrape_enabled": bool(self.scrape_enabled),
+            "mp_transfer_listen": bool(self.mp_transfer_listen),
             "cloud_extensions": ",".join(self.cloud_extensions),
             "local_extensions": ",".join(self.local_extensions),
             "blacklist": "\n".join(self.blacklist),
@@ -286,9 +295,6 @@ class PluginConfig:
             "bluray_mode": self.bluray_mode,
             "url_format": self.url_format,
             "url_encode": bool(self.url_encode),
-            "url_template_enabled": bool(self.url_template_enabled),
-            "url_template": self.url_template,
-            "url_template_custom": self.url_template_custom,
             "filename_template_enabled": bool(self.filename_template_enabled),
             "filename_template": self.filename_template,
             "filename_template_custom": self.filename_template_custom,
@@ -325,6 +331,15 @@ class PluginConfig:
             messages.append("115 保留的文件类型不能为空")
         if "strm" not in local:
             messages.append("本地保留的文件类型必须包含 strm")
+        for direction in VALID_DIRECTIONS:
+            scoped = [item for item in self.instances if item.direction == direction and item.source_path]
+            for index, first in enumerate(scoped):
+                for second in scoped[index + 1:]:
+                    if path_contains(first.source_path, second.source_path) or path_contains(second.source_path, first.source_path):
+                        messages.append(
+                            f"实例来源目录不能有包含关系：{first.name}（{first.source_path}）"
+                            f" 与 {second.name}（{second.source_path}）"
+                        )
         return messages
 
 

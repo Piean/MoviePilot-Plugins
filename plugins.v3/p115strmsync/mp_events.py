@@ -72,4 +72,10 @@ def extract_transfer_targets(event_data: Any) -> dict[str, Any]:
 
     # 去重但保持顺序
     deduped = list(dict.fromkeys(path for path in paths if path))
-    return {"success": bool(deduped), "storage": storage, "paths": deduped}
+    # 事件实际落入的整理目录：优先 target_diritem.path；否则取目标文件父目录。
+    if not dir_path:
+        if item_path:
+            dir_path = _norm_path(posixpath.dirname(item_path.rstrip("/")) or "/")
+        elif deduped:
+            dir_path = _norm_path(posixpath.dirname(deduped[0].rstrip("/")) or "/")
+    return {"success": bool(deduped or dir_path), "storage": storage, "paths": deduped, "dir_path": dir_path}

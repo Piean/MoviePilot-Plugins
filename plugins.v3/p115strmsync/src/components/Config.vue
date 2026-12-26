@@ -64,7 +64,6 @@ function newInstance(overrides = {}) {
     direction: 'cloud_to_local',
     source_path: '',
     target_path: '',
-    mp_target: false,
     start_time: 0,
     ...overrides,
   }
@@ -80,7 +79,6 @@ function normalizeInstance(raw, index) {
     direction,
     source_path: typeof value.source_path === 'string' ? value.source_path : '',
     target_path: typeof value.target_path === 'string' ? value.target_path : '',
-    mp_target: direction === 'cloud_to_local' && Boolean(value.mp_target),
     start_time: Number.isFinite(Number(value.start_time)) ? Math.max(0, Math.trunc(Number(value.start_time))) : 0,
   }
 }
@@ -95,6 +93,7 @@ function normalizeConfig(raw) {
     notify_language: value.notify_language === 'en' ? 'en' : 'zh',
     storage_id: typeof value.storage_id === 'string' ? value.storage_id : '',
     scrape_enabled: Boolean(value.scrape_enabled),
+    mp_transfer_listen: Boolean(value.mp_transfer_listen),
     cloud_extensions: parseExtensionList(value.cloud_extensions, DEFAULT_CLOUD_EXTENSIONS),
     local_extensions: parseExtensionList(value.local_extensions, `${FIXED_LOCAL_EXTENSION},${DEFAULT_LOCAL_ATTACHMENT_EXTENSIONS}`)
       .filter(ext => ext !== FIXED_LOCAL_EXTENSION),
@@ -103,9 +102,6 @@ function normalizeConfig(raw) {
     bluray_mode: value.bluray_mode === 'largest_m2ts' ? 'largest_m2ts' : 'skip',
     url_format: value.url_format === 'pickname' ? 'pickname' : 'pickcode',
     url_encode: Boolean(value.url_encode),
-    url_template_enabled: Boolean(value.url_template_enabled),
-    url_template: typeof value.url_template === 'string' ? value.url_template : '',
-    url_template_custom: typeof value.url_template_custom === 'string' ? value.url_template_custom : '',
     filename_template_enabled: Boolean(value.filename_template_enabled),
     filename_template: typeof value.filename_template === 'string' ? value.filename_template : '',
     filename_template_custom: typeof value.filename_template_custom === 'string' ? value.filename_template_custom : '',
@@ -117,6 +113,7 @@ function normalizeConfig(raw) {
 const config = reactive(normalizeConfig(props.initialConfig))
 const errors = reactive({})
 const extensionError = ref('')
+const sourceError = ref('')
 const storageItems = ref([])
 const storageLoading = ref(false)
 const storageError = ref('')
@@ -213,8 +210,18 @@ function clearError(id) {
 }
 
 function onDirectionChange(item) {
-  if (item.direction !== 'cloud_to_local') item.mp_target = false
   clearError(item.id)
+}
+
+function normalizedScopePath(value) {
+  const text = String(value || '').trim().replace(/\\/g, '/')
+  if (!text) return ''
+  return text.length > 1 ? text.replace(/\/+$/, '') : text
+}
+
+function scopeContains(root, candidate) {
+  if (!root || !candidate) return false
+  return root === '/' ? candidate.startsWith('/') : candidate === root || candidate.startsWith(`${root}/`)
 }
 
 function addInstance() {
@@ -237,6 +244,7 @@ function moveInstance(index, offset) {
 function validateConfig() {
   Object.keys(errors).forEach(key => delete errors[key])
   extensionError.value = ''
+  sourceError.value = ''
   let valid = true
   const cloudExtensions = parseExtensionList(config.cloud_extensions)
   const localExtensions = parseExtensionList(config.local_extensions).filter(ext => ext !== FIXED_LOCAL_EXTENSION)
@@ -264,6 +272,22 @@ function validateConfig() {
       valid = false
     }
   }
+  for (const direction of ['cloud_to_local', 'local_to_cloud']) {
+    const scoped = config.instances
+      .filter(item => item.direction === direction)
+      .map(item => ({ item, path: normalizedScopePath(item.source_path) }))
+      .filter(entry => entry.path)
+    for (let i = 0; i < scoped.length; i += 1) {
+      for (let j = i + 1; j < scoped.length; j += 1) {
+        const a = scoped[i]
+        const b = scoped[j]
+        if (scopeContains(a.path, b.path) || scopeContains(b.path, a.path)) {
+          sourceError.value = `实例来源目录不能有包含关系：${a.item.name || a.item.id}（${a.item.source_path}）与 ${b.item.name || b.item.id}（${b.item.source_path}）`
+          valid = false
+        }
+      }
+    }
+  }
   return valid
 }
 
@@ -277,6 +301,7 @@ function save() {
     notify_language: config.notify_language,
     storage_id: config.storage_id,
     scrape_enabled: Boolean(config.scrape_enabled),
+    mp_transfer_listen: Boolean(config.mp_transfer_listen),
     cloud_extensions: cloudExtensions.join(','),
     local_extensions: [FIXED_LOCAL_EXTENSION, ...localExtensions].join(','),
     blacklist: String(config.blacklist || ''),
@@ -284,9 +309,6 @@ function save() {
     bluray_mode: config.bluray_mode,
     url_format: config.url_format,
     url_encode: Boolean(config.url_encode),
-    url_template_enabled: Boolean(config.url_template_enabled),
-    url_template: String(config.url_template || ''),
-    url_template_custom: String(config.url_template_custom || ''),
     filename_template_enabled: Boolean(config.filename_template_enabled),
     filename_template: String(config.filename_template || ''),
     filename_template_custom: String(config.filename_template_custom || ''),
@@ -298,7 +320,6 @@ function save() {
       direction: item.direction,
       source_path: String(item.source_path || '').trim(),
       target_path: String(item.target_path || '').trim(),
-      mp_target: item.direction === 'cloud_to_local' && Boolean(item.mp_target),
       start_time: Math.max(0, Math.trunc(Number(item.start_time || 0))),
     })),
   })
@@ -332,7 +353,19 @@ function save() {
           <VCol cols="12" sm="3">
             <VSelect v-model="config.notify_language" :items="languageOptions" item-title="title" item-value="value" label="通知语言" hide-details="auto" />
           </VCol>
+          <VCol cols="12" sm="3">
+            <VSwitch
+              v-model="config.mp_transfer_listen"
+              color="primary"
+              label="MP整理监听"
+              hide-details="auto"
+              title="监听 MP TransferComplete 成功事件，按整理目录匹配来源实例；多个匹配时取来源路径最长者。"
+            />
+          </VCol>
         </VRow>
+        <div class="text-caption text-medium-emphasis mt-1">
+          MP整理监听：监听整理成功事件，按整理目录匹配来源实例（源目录包含整理目录，最长前缀优先）。
+        </div>
       </VCardText>
     </VCard>
 
@@ -408,32 +441,11 @@ function save() {
       <VCardText>
         <div class="d-flex align-center flex-wrap ga-2 mb-2">
           <VIcon icon="mdi-code-braces" color="primary" size="20" />
-          <span class="text-subtitle-1 font-weight-medium">自定义 URL / 文件名模板</span>
+          <span class="text-subtitle-1 font-weight-medium">自定义文件名模板</span>
           <span class="text-caption text-medium-emphasis">留空使用默认规则</span>
         </div>
 
-        <VRow dense align="center">
-          <VCol cols="6" sm="4">
-            <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
-          </VCol>
-          <VCol cols="6" sm="4">
-            <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
-          </VCol>
-        </VRow>
-
-        <template v-if="config.url_template_enabled">
-          <div class="text-caption text-medium-emphasis mt-2 mb-1">
-            URL 模板变量：base_url、pickcode、file_name、file_path、file_id。过滤器：upper、lower、urlencode、path_encode、sanitize。
-          </div>
-          <VRow dense>
-            <VCol cols="12" md="6">
-              <VTextField v-model="config.url_template" label="URL 基础模板" hide-details="auto" />
-            </VCol>
-            <VCol cols="12" md="6">
-              <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext => template）" rows="1" auto-grow max-rows="4" hide-details="auto" />
-            </VCol>
-          </VRow>
-        </template>
+        <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
 
         <template v-if="config.filename_template_enabled">
           <div class="text-caption text-medium-emphasis mt-2 mb-1">
@@ -459,6 +471,7 @@ function save() {
           <span class="text-caption text-medium-emphasis">每个实例一个方向，独立来源与目标</span>
         </div>
 
+        <VAlert v-if="sourceError" type="error" variant="tonal" density="compact" class="mb-3">{{ sourceError }}</VAlert>
         <VAlert v-if="!config.instances.length" type="info" variant="tonal" density="compact" class="mb-3">
           暂无同步实例，点击下方“新增实例”创建。
         </VAlert>
@@ -466,29 +479,22 @@ function save() {
         <VCard v-for="(item, index) in config.instances" :key="item.id" variant="tonal" class="mb-3">
           <VCardText>
             <VRow dense align="center">
-              <VCol cols="12" md="4">
-                <VTextField v-model="item.name" label="实例名称" hide-details="auto" style="max-width: 320px" />
+              <VCol cols="12" md="3">
+                <VTextField v-model="item.name" label="实例名称" hide-details="auto" />
               </VCol>
               <VCol cols="12" md="4">
-                <div class="d-flex align-center flex-wrap ga-3" style="min-height: 40px">
-                  <VSwitch
-                    v-if="item.direction === 'cloud_to_local'"
-                    v-model="item.mp_target"
-                    color="primary"
-                    label="MP整理目标目录（事件）"
-                    hide-details="auto"
-                    title="开启后：成功事件触发对应路径同步，并跳过 mp-transfer-* 临时目录；定时扫描保留 10 分钟宽限兜底。"
-                  />
-                  <VSwitch
-                    :model-value="item.enabled"
-                    color="primary"
-                    label="启用"
-                    hide-details="auto"
-                    @update:model-value="value => { item.enabled = Boolean(value); clearError(item.id) }"
-                  />
-                </div>
+                <VSelect v-model="item.direction" :items="directionOptions" item-title="title" item-value="value" label="同步方向" hide-details="auto" @update:model-value="onDirectionChange(item)" />
               </VCol>
-              <VCol cols="12" md="4">
+              <VCol cols="12" md="2">
+                <VSwitch
+                  :model-value="item.enabled"
+                  color="primary"
+                  label="启用"
+                  hide-details="auto"
+                  @update:model-value="value => { item.enabled = Boolean(value); clearError(item.id) }"
+                />
+              </VCol>
+              <VCol cols="12" md="3">
                 <div class="d-flex justify-end align-center ga-1">
                   <VBtn icon="mdi-arrow-up" size="small" variant="text" :disabled="index === 0" title="上移" @click="moveInstance(index, -1)" />
                   <VBtn icon="mdi-arrow-down" size="small" variant="text" :disabled="index === config.instances.length - 1" title="下移" @click="moveInstance(index, 1)" />
@@ -498,17 +504,14 @@ function save() {
             </VRow>
 
             <VRow dense align="center">
-              <VCol cols="12" md="4">
-                <VSelect v-model="item.direction" :items="directionOptions" item-title="title" item-value="value" label="同步方向" hide-details="auto" @update:model-value="onDirectionChange(item)" />
-              </VCol>
-              <VCol cols="12" md="4">
+              <VCol cols="12" md="6">
                 <VTextField :model-value="item.source_path" :label="item.direction === 'cloud_to_local' ? '115 来源文件夹' : '本地来源文件夹'" placeholder="点击选择文件夹" readonly hide-details="auto" @click="openDirPicker(item, 'source_path')">
                   <template #append-inner>
                     <VBtn icon="mdi-folder-search-outline" size="small" variant="text" title="选择文件夹" @click.stop="openDirPicker(item, 'source_path')" />
                   </template>
                 </VTextField>
               </VCol>
-              <VCol cols="12" md="4">
+              <VCol cols="12" md="6">
                 <VTextField :model-value="item.target_path" :label="item.direction === 'cloud_to_local' ? '本地目标文件夹' : '115 目标文件夹'" placeholder="点击选择文件夹" readonly hide-details="auto" @click="openDirPicker(item, 'target_path')">
                   <template #append-inner>
                     <VBtn icon="mdi-folder-search-outline" size="small" variant="text" title="选择文件夹" @click.stop="openDirPicker(item, 'target_path')" />

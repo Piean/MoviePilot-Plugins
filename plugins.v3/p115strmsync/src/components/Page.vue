@@ -109,7 +109,7 @@ const selectedRuns = computed(() => {
 })
 
 const account = computed(() => overview.value?.account || null)
-const stats = computed(() => overview.value?.stats_24h || {})
+const selectedStats = computed(() => selectedInstance.value?.stats_24h || {})
 
 const accountSpace = computed(() => account.value?.space || {})
 
@@ -135,8 +135,14 @@ function lastRunOf(item) {
 function runSummary(run) {
   if (!run) return '尚未运行'
   if (run.error) return run.error
-  if (run.failed) return `失败 ${run.failed} 个`
-  return '成功'
+  if (run.direction === 'local_to_cloud') {
+    return `扫描 ${run.scanned || 0} · 上传 ${run.uploaded || 0} · 已存在 ${run.upload_unchanged || 0} · 跳过 ${run.skipped || 0} · 失败 ${run.failed || 0}`
+  }
+  return `扫描 ${run.scanned || 0} · 新增 ${run.new_files || 0} · STRM ${run.media_written || 0} · 附件 ${run.sidecar_written || 0} · 跳过 ${run.skipped || 0} · 失败 ${run.failed || 0}`
+}
+
+function syncCount(stats, direction) {
+  return direction === 'local_to_cloud' ? (stats.uploaded || 0) : (stats.media_written || 0)
 }
 
 async function load() {
@@ -253,45 +259,20 @@ async function showDiff(item) {
     </VAlert>
 
     <VRow class="mb-4">
-      <VCol cols="12" md="4">
+      <VCol cols="12" md="6">
         <VCard variant="tonal" class="pa-4 h-100">
-          <div class="text-caption text-medium-emphasis">插件状态</div>
-          <div class="d-flex align-center ga-2 mt-1">
-            <VChip size="small" :color="overview?.enabled ? 'success' : 'grey'">{{ overview?.enabled ? '已启用' : '未启用' }}</VChip>
+          <div class="d-flex align-center ga-2">
+            <VIcon icon="mdi-tune-variant" color="primary" size="20" />
+            <span class="text-subtitle-2 font-weight-medium">插件状态</span>
+            <VChip size="small" :color="overview?.enabled ? 'success' : 'grey'" class="ms-1">{{ overview?.enabled ? '已启用' : '未启用' }}</VChip>
           </div>
           <div class="text-body-2 mt-3">运行实例：{{ enabledCount() }} 个启用 / {{ instances.length }} 个</div>
           <div class="text-body-2">运行方式：自适应扫描 5 / 10 / 15 / 30 分钟</div>
+          <div class="text-body-2">MP整理监听：{{ overview?.mp_transfer_listen ? '已开启' : '未开启' }}</div>
           <div class="text-caption text-medium-emphasis mt-1">下次自动扫描：{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</div>
         </VCard>
       </VCol>
-      <VCol cols="12" md="4">
-        <VCard variant="tonal" class="pa-4 h-100" title="按小时聚合，统计最近 24 小时全部实例的运行结果；扫描数为历次扫描累计，同一文件可能重复计数。">
-          <div class="d-flex align-center flex-wrap ga-2">
-            <VIcon icon="mdi-chart-box-outline" color="primary" size="20" />
-            <span class="text-subtitle-2 font-weight-medium">最近 24 小时</span>
-            <VSpacer />
-            <span class="text-caption text-medium-emphasis">{{ stats.runs || 0 }} 次运行</span>
-          </div>
-          <div class="d-flex flex-wrap justify-space-between mt-2" style="gap: 4px 16px">
-            <div>
-              <div class="text-caption text-medium-emphasis">扫描文件</div>
-              <div class="text-h6">{{ stats.scanned || 0 }}</div>
-            </div>
-            <div>
-              <div class="text-caption text-medium-emphasis">写入 STRM</div>
-              <div class="text-h6">{{ stats.media_written || 0 }}</div>
-            </div>
-            <div>
-              <div class="text-caption text-medium-emphasis">上传 115</div>
-              <div class="text-h6">{{ stats.uploaded || 0 }}</div>
-            </div>
-          </div>
-          <div class="text-caption text-medium-emphasis mt-2">
-            附件 {{ stats.sidecar_written || 0 }} · 失败 {{ stats.failed || 0 }} · 跳过 {{ stats.skipped || 0 }}
-          </div>
-        </VCard>
-      </VCol>
-      <VCol cols="12" md="4">
+      <VCol cols="12" md="6">
         <VCard variant="tonal" class="pa-4 h-100">
           <div class="d-flex align-center flex-wrap ga-2 mb-2">
             <VIcon icon="mdi-account-circle-outline" color="primary" size="20" />
@@ -342,7 +323,6 @@ async function showDiff(item) {
               <div class="d-flex align-center flex-wrap ga-2 mb-2">
                 <VChip size="small" :color="selectedInstance.enabled ? 'success' : 'grey'">{{ selectedInstance.enabled ? '启用' : '禁用' }}</VChip>
                 <VChip size="small" variant="tonal">{{ directionLabel(selectedInstance.direction) }}</VChip>
-                <VChip v-if="selectedInstance.mp_target" size="small" color="secondary" variant="tonal">MP整理目标目录</VChip>
                 <template v-if="lastRunOf(selectedInstance)">
                   <VChip size="small" :color="lastRunOf(selectedInstance).success ? 'success' : 'error'" variant="tonal">
                     最近运行{{ lastRunOf(selectedInstance).success ? '成功' : '失败' }} · {{ formatTime(lastRunOf(selectedInstance).finished_at) }}
@@ -356,17 +336,49 @@ async function showDiff(item) {
                 <VBtn v-if="selectedInstance.direction === 'cloud_to_local'" size="small" variant="text" @click="clearSnapshot(selectedInstance)">清除快照</VBtn>
               </div>
               <VRow dense>
-                <VCol cols="12" :md="selectedInstance.direction === 'cloud_to_local' ? 4 : 6">
+                <VCol cols="12" md="4">
                   <div class="text-caption text-medium-emphasis">来源</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.source_path || '—' }}</div>
                 </VCol>
-                <VCol cols="12" :md="selectedInstance.direction === 'cloud_to_local' ? 4 : 6">
+                <VCol cols="12" md="4">
                   <div class="text-caption text-medium-emphasis">目标</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.target_path || '—' }}</div>
                 </VCol>
-                <VCol v-if="selectedInstance.direction === 'cloud_to_local'" cols="12" md="4">
-                  <div class="text-caption text-medium-emphasis">下次自动扫描</div>
-                  <div class="text-body-2">{{ selectedInstance.next_run_at ? formatTimestamp(selectedInstance.next_run_at) : '—' }}</div>
+                <VCol cols="12" md="4">
+                  <template v-if="selectedInstance.direction === 'cloud_to_local'">
+                    <div class="text-caption text-medium-emphasis">下次自动扫描</div>
+                    <div class="text-body-2">{{ selectedInstance.next_run_at ? formatTimestamp(selectedInstance.next_run_at) : '—' }}</div>
+                  </template>
+                  <template v-else>
+                    <div class="text-caption text-medium-emphasis">触发方式</div>
+                    <div class="text-body-2">本地实时监听</div>
+                  </template>
+                </VCol>
+              </VRow>
+              <VRow dense class="mt-2">
+                <VCol cols="6" md="2">
+                  <div class="text-caption text-medium-emphasis">快照文件</div>
+                  <div class="text-body-2">{{ selectedInstance.direction === 'cloud_to_local' && selectedInstance.snapshot_count != null ? selectedInstance.snapshot_count : '—' }}</div>
+                </VCol>
+                <VCol cols="6" md="2">
+                  <div class="text-caption text-medium-emphasis">24h 扫描</div>
+                  <div class="text-body-2">{{ selectedStats.scanned || 0 }}</div>
+                </VCol>
+                <VCol cols="6" md="2">
+                  <div class="text-caption text-medium-emphasis">24h 新增</div>
+                  <div class="text-body-2">{{ selectedStats.new_files || 0 }}</div>
+                </VCol>
+                <VCol cols="6" md="2">
+                  <div class="text-caption text-medium-emphasis">24h 同步</div>
+                  <div class="text-body-2">{{ syncCount(selectedStats, selectedInstance.direction) }}</div>
+                </VCol>
+                <VCol cols="6" md="2">
+                  <div class="text-caption text-medium-emphasis">24h 跳过</div>
+                  <div class="text-body-2">{{ selectedStats.skipped || 0 }}</div>
+                </VCol>
+                <VCol cols="6" md="2">
+                  <div class="text-caption text-medium-emphasis">24h 失败</div>
+                  <div class="text-body-2">{{ selectedStats.failed || 0 }}</div>
                 </VCol>
               </VRow>
             </VCardText>
@@ -380,43 +392,58 @@ async function showDiff(item) {
         <div class="d-flex align-center mb-4">
           <VIcon icon="mdi-history" color="primary" size="20" class="me-2" />
           <span class="text-subtitle-1 font-weight-medium">最近运行</span>
-          <span v-if="selectedInstance" class="text-caption text-medium-emphasis ms-2">{{ selectedInstance.name }}</span>
         </div>
         <div style="overflow-x: auto">
           <VTable density="comfortable" class="text-body-2">
             <thead>
               <tr>
                 <th class="text-no-wrap">完成时间</th>
-                <th>实例</th>
                 <th class="text-no-wrap">触发</th>
                 <th>结果</th>
-                <th>扫描</th>
-                <th>STRM</th>
-                <th>附件</th>
-                <th>上传</th>
-                <th>失败</th>
-                <th>跳过</th>
+                <template v-if="selectedInstance?.direction === 'local_to_cloud'">
+                  <th>扫描</th>
+                  <th>上传</th>
+                  <th>已存在</th>
+                  <th>跳过</th>
+                  <th>失败</th>
+                </template>
+                <template v-else>
+                  <th>扫描</th>
+                  <th>新增</th>
+                  <th>STRM</th>
+                  <th>附件</th>
+                  <th>跳过</th>
+                  <th>失败</th>
+                </template>
                 <th class="text-no-wrap">耗时</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!selectedRuns.length">
-                <td colspan="11" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
+                <td :colspan="selectedInstance?.direction === 'local_to_cloud' ? 9 : 10" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
               </tr>
               <tr v-for="(run, index) in selectedRuns" :key="`${run.started_at}-${index}`">
                 <td class="text-no-wrap">{{ formatTime(run.finished_at) }}</td>
-                <td>{{ run.instance_name || run.instance_id }}</td>
                 <td class="text-no-wrap">{{ triggerLabel(run.trigger) }}</td>
                 <td>
                   <VChip size="small" :color="run.success ? 'success' : 'error'">{{ run.success ? '成功' : '失败' }}</VChip>
                   <div v-if="run.error || run.failures?.length" class="text-caption text-error" style="max-width: 320px; white-space: pre-wrap">{{ run.error || run.failures[0]?.error }}</div>
                 </td>
-                <td>{{ run.scanned }}</td>
-                <td>{{ run.media_written }}</td>
-                <td>{{ run.sidecar_written }}</td>
-                <td>{{ run.uploaded }}</td>
-                <td>{{ run.failed }}</td>
-                <td>{{ run.skipped }}</td>
+                <template v-if="selectedInstance?.direction === 'local_to_cloud'">
+                  <td>{{ run.scanned || 0 }}</td>
+                  <td>{{ run.uploaded || 0 }}</td>
+                  <td>{{ run.upload_unchanged || 0 }}</td>
+                  <td>{{ run.skipped || 0 }}</td>
+                  <td>{{ run.failed || 0 }}</td>
+                </template>
+                <template v-else>
+                  <td>{{ run.scanned || 0 }}</td>
+                  <td>{{ run.new_files || 0 }}</td>
+                  <td>{{ run.media_written || 0 }}</td>
+                  <td>{{ run.sidecar_written || 0 }}</td>
+                  <td>{{ run.skipped || 0 }}</td>
+                  <td>{{ run.failed || 0 }}</td>
+                </template>
                 <td class="text-no-wrap">{{ run.duration_ms }} ms</td>
               </tr>
             </tbody>

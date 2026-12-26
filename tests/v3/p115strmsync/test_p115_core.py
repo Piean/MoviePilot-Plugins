@@ -124,6 +124,7 @@ def _cfg(root, *, direction="cloud_to_local", mp_target=False, **overrides):
         "notify_enabled": False,
         "storage_id": "u115",
         "scrape_enabled": True,
+        "mp_transfer_listen": mp_target,
         "moviepilot_address": "http://mp.test/api/v1/plugin/P115StrmSync/redirect_url",
         "instances": [
             {
@@ -133,7 +134,6 @@ def _cfg(root, *, direction="cloud_to_local", mp_target=False, **overrides):
                 "direction": direction,
                 "source_path": "/115/Media" if direction == "cloud_to_local" else str(root / "src"),
                 "target_path": str(root / "local") if direction == "cloud_to_local" else "/115/Target",
-                "mp_target": mp_target,
                 "start_time": 0,
             }
         ],
@@ -156,15 +156,35 @@ def test_config_defaults_paths_and_direction():
     })
     a, b = cfg.instances
     assert a.source_path == "/115/Media" and a.target_path == "/tmp/local"
-    assert a.mp_target is True
     assert b.source_path == "/tmp/src" and b.target_path == "/115/Target"
-    assert b.mp_target is False
+    assert cfg.mp_transfer_listen is True  # 旧版任一实例开启时迁移为全局监听
+    assert not hasattr(a, "mp_target") and not hasattr(b, "mp_target")
     assert "mkv" in cfg.cloud_extensions
     assert "strm" in cfg.local_extensions and "srt" in cfg.local_extensions
     assert not (set(cfg.cloud_extensions) & set(cfg.local_extensions))
     assert cfg.url_format == "pickcode"
     assert cfg.notify_language == "zh"
     assert "cron" not in config_mod.default_config_dict()
+
+
+def test_source_scope_cannot_contain_or_duplicate():
+    cfg = config_mod.PluginConfig.from_dict({
+        "instances": [
+            {"id": "a", "direction": "cloud_to_local", "source_path": "/115/Media", "target_path": "/tmp/a"},
+            {"id": "b", "direction": "cloud_to_local", "source_path": "/115/Media/Anime", "target_path": "/tmp/b"},
+            # 不同方向使用相同字符串不是同一命名空间，不应判冲突
+            {"id": "c", "direction": "local_to_cloud", "source_path": "/115/Media", "target_path": "/115/Out"},
+        ],
+    })
+    messages = cfg.validation_messages()
+    assert any("实例来源目录不能有包含关系" in message for message in messages)
+    sibling = config_mod.PluginConfig.from_dict({
+        "instances": [
+            {"id": "a", "direction": "cloud_to_local", "source_path": "/115/Media", "target_path": "/tmp/a"},
+            {"id": "b", "direction": "cloud_to_local", "source_path": "/115/Media2", "target_path": "/tmp/b"},
+        ],
+    })
+    assert not any("实例来源目录不能有包含关系" in message for message in sibling.validation_messages())
 
 
 def test_extension_lists_are_mutually_exclusive_and_strm_is_fixed():
@@ -201,22 +221,14 @@ def test_strm_url_and_filename_formatting():
     url = fmt.build_strm_url(
         pickcode="abcdefghijk123456", file_name="影片 01.mkv", file_path="/115/影片 01.mkv", file_id="1",
         base_url="http://mp.test/api/v1/plugin/P115StrmSync/redirect_url", url_format="pickcode",
-        url_encode=False, url_template_enabled=False, url_template="", url_template_custom="",
+        url_encode=False,
     )
     assert url == "http://mp.test/api/v1/plugin/P115StrmSync/redirect_url?pickcode=abcdefghijk123456"
     url = fmt.build_strm_url(
         pickcode="abcdefghijk123456", file_name="影片 01.mkv", file_path="/115/影片 01.mkv", file_id="1",
         base_url="http://mp.test/redirect", url_format="pickname", url_encode=True,
-        url_template_enabled=False, url_template="", url_template_custom="",
     )
     assert "file_name=%E5%BD%B1%E7%89%87%2001.mkv" in url
-    url = fmt.build_strm_url(
-        pickcode="pc", file_name="x.mkv", file_path="/115/x.mkv", file_id="9",
-        base_url="http://base", url_format="pickcode", url_encode=False, url_template_enabled=True,
-        url_template="http://play.test/{{ pickcode }}?n={{ file_name | urlencode }}",
-        url_template_custom="mkv => custom://{{ pickcode }}",
-    )
-    assert url == "custom://pc"
     assert fmt.build_strm_filename(file_name="movie.mkv", file_path="/115/movie.mkv", file_id="1", template_enabled=False, filename_template="", filename_template_custom="") == "movie.strm"
     assert fmt.build_strm_filename(file_name="movie.iso", file_path="/115/movie.iso", file_id="1", template_enabled=False, filename_template="", filename_template_custom="") == "movie.iso.strm"
     assert fmt.build_strm_filename(file_name="movie.mkv", file_path="/115/movie.mkv", file_id="1", template_enabled=True, filename_template="{{ file_stem }}-{{ file_id }}{{ file_suffix }}.strm", filename_template_custom="") == "movie-1.mkv.strm"
@@ -390,6 +402,7 @@ def test_transfer_event_extraction():
     parsed = events_mod.extract_transfer_targets(data)
     assert parsed["success"] is True
     assert parsed["storage"] == "u115"
+    assert parsed["dir_path"] == "/115/Media/Shows"
     assert "/115/Media/Shows/EP01.mkv" in parsed["paths"]
     failed = events_mod.extract_transfer_targets({"transferinfo": {"success": False}})
     assert failed["success"] is False
@@ -540,3 +553,44 @@ def test_bluray_largest_m2ts_generates_one_strm_per_disc():
         strm = root / "local/奇迹梦之队 (2026).strm"
         assert strm.exists()
         assert "large00000000001" in strm.read_text(encoding="utf-8")
+
+
+def test_empty_only_paths_is_not_a_full_scan():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        adapter = FakeAdapter()
+        adapter.add("/115/Media/Film.mkv", b"video", 1000)
+        cfg = _cfg(root)
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 2000.0, sleep=lambda _: None)
+        result = _run(engine, cfg, only_paths=[])
+        assert result.success and result.scanned == 0 and result.media_written == 0
+        assert not (root / "local/Film.strm").exists()
+
+
+def test_state_recent_stats_can_filter_instance():
+    class FakePlugin:
+        def __init__(self):
+            self.data = {}
+        def get_data(self, key):
+            return self.data.get(key)
+        def save_data(self, key, value):
+            self.data[key] = value
+    store = state_mod.SyncStateStore(FakePlugin())
+    store.append_run({"instance_id": "a", "success": True, "scanned": 3, "new_files": 1})
+    store.append_run({"instance_id": "b", "success": True, "scanned": 5, "new_files": 2})
+    assert store.recent_stats(24)["scanned"] == 8
+    assert store.recent_stats(24, instance_id="b")["scanned"] == 5
+    assert store.recent_stats(24, instance_id="b")["new_files"] == 2
+
+
+def test_cloud_unsupported_extension_counts_as_skipped():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        adapter = FakeAdapter()
+        adapter.add("/115/Media/Film.mkv", b"video", 1000)
+        adapter.add("/115/Media/readme.txt", b"unmanaged", 1000)
+        cfg = _cfg(root)
+        engine = engine_mod.SyncEngine(cfg, adapter, base_url="http://mp.test/x", now=lambda: 2000.0, sleep=lambda _: None)
+        result = _run(engine, cfg)
+        assert result.success and result.media_written == 1
+        assert result.scanned == 2 and result.skipped == 1

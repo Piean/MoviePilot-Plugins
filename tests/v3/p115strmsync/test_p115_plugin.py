@@ -123,7 +123,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "3.2.1"
+    assert cls.plugin_version == package["version"] == "3.2.2"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -167,24 +167,27 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "3.2.1"
+    assert module.P115StrmSync.plugin_version == "3.2.2"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/clear_snapshot", "/reset_cursor", "/redirect_url"} <= paths
     assert module.P115StrmSync.get_render_mode() == ("vue", "dist/assets")
 
 
-def test_event_handler_uses_transfer_complete_for_mp_target_instances():
+def test_event_handler_matches_global_listen_longest_source():
     install_stubs()
     module = load_plugin("p115strm_plugin_event_test")
     plugin = module.P115StrmSync()
     plugin.init_plugin({
         "enabled": True,
         "storage_id": "",
-        "instances": [{
-            "id": "i1", "name": "MP目标", "enabled": True, "direction": "cloud_to_local",
-            "source_path": "/115/Media", "target_path": "/tmp/strm", "mp_target": True,
-        }],
+        "mp_transfer_listen": True,
+        "instances": [
+            {"id": "root", "name": "根目录", "enabled": True, "direction": "cloud_to_local",
+             "source_path": "/115/Media", "target_path": "/tmp/root"},
+            {"id": "deep", "name": "Show", "enabled": True, "direction": "cloud_to_local",
+             "source_path": "/115/Media/Show", "target_path": "/tmp/deep"},
+        ],
     })
     spawned = []
     plugin._spawn_run = lambda instance_id, **kwargs: spawned.append((instance_id, kwargs))
@@ -197,14 +200,35 @@ def test_event_handler_uses_transfer_complete_for_mp_target_instances():
         }
     })
     plugin._on_transfer_complete(event)
-    assert spawned
-    assert spawned[0][0] == "i1"
+    assert spawned and spawned[0][0] == "deep"
     assert spawned[0][1]["trigger"] == "mp_event"
     assert "/115/Media/Show/EP01.mkv" in spawned[0][1]["only_paths"]
-    # 失败事件不触发
-    plugin._spawn_run = lambda **kwargs: spawned.append(kwargs)
+
+    # 禁用的更深实例不参与，回退到包含该整理目录的更高层实例。
+    plugin.init_plugin({
+        "enabled": True,
+        "storage_id": "",
+        "mp_transfer_listen": True,
+        "instances": [
+            {"id": "root", "name": "根目录", "enabled": True, "direction": "cloud_to_local",
+             "source_path": "/115/Media", "target_path": "/tmp/root"},
+            {"id": "deep", "name": "Show", "enabled": False, "direction": "cloud_to_local",
+             "source_path": "/115/Media/Show", "target_path": "/tmp/deep"},
+        ],
+    })
+    spawned.clear()
+    plugin._spawn_run = lambda instance_id, **kwargs: spawned.append((instance_id, kwargs))
+    plugin._on_transfer_complete(event)
+    assert spawned and spawned[0][0] == "root"
+
+    # 开关关闭或失败事件都不触发。
+    plugin._config.mp_transfer_listen = False
+    spawned.clear()
+    plugin._on_transfer_complete(event)
+    assert not spawned
+    plugin._config.mp_transfer_listen = True
     plugin._on_transfer_complete(SimpleNamespace(event_data={"transferinfo": {"success": False}}))
-    assert len(spawned) == 1
+    assert not spawned
 
 
 def test_base_url_auto_appends_redirect_route():
@@ -272,6 +296,8 @@ def test_overview_reports_builtin_checkin_disabled_reason():
     assert overview["capabilities"]["checkin"] is False
     assert "签到" in overview["capabilities"]["checkin_reason"]
     assert overview["instances"][0]["cursor"] == 0
+    assert overview["instances"][0]["stats_24h"]["scanned"] == 0
+    assert overview["instances"][0]["snapshot_count"] is None
     assert overview["stats_24h"]["scanned"] == 0 and overview["stats_24h"]["hours"] == 24
     # 存储缺失时会明确报错但仍返回实例状态
     assert overview["storage"]["available"] is False
@@ -284,9 +310,10 @@ def test_snapshot_incremental_passes_only_changed_paths_and_manual_bypasses_age(
     module, plugin, _ = make_plugin({
         "enabled": True,
         "storage_id": "u115",
+        "mp_transfer_listen": True,
         "instances": [{
             "id": "i1", "name": "测试", "enabled": True, "direction": "cloud_to_local",
-            "source_path": "/115/Media", "target_path": "/tmp/strm", "mp_target": True, "start_time": 0,
+            "source_path": "/115/Media", "target_path": "/tmp/strm", "start_time": 0,
         }],
     })
 
@@ -340,6 +367,7 @@ def test_snapshot_incremental_passes_only_changed_paths_and_manual_bypasses_age(
     assert plugin._state_store.cursor_for(inst) == 2200
     assert "/115/Media/b.mkv" in plugin._snapshot_store.load(inst.id)
     assert "/115/Media/old.mkv" not in plugin._snapshot_store.load(inst.id)
+    assert plugin._state_store.snapshot_meta(inst.id)["count"] == 2
 
 
 
