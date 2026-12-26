@@ -455,15 +455,13 @@ function save() {
               </VCol>
               <VCol cols="12" md="2">
                 <VBtn
+                  :icon="item.enabled ? 'mdi-checkbox-marked-outline' : 'mdi-checkbox-blank-outline'"
                   size="small"
-                  variant="tonal"
-                  rounded="pill"
-                  :color="item.enabled ? 'success' : 'grey'"
-                  :prepend-icon="item.enabled ? 'mdi-check-circle-outline' : 'mdi-circle-outline'"
+                  variant="text"
+                  :color="item.enabled ? 'success' : 'medium-emphasis'"
+                  :title="item.enabled ? '已启用，点击停用' : '未启用，点击启用'"
                   @click="item.enabled = !item.enabled; clearError(item.id)"
-                >
-                  {{ item.enabled ? '已启用' : '未启用' }}
-                </VBtn>
+                />
               </VCol>
               <VCol cols="12" md="3">
                 <div class="d-flex justify-end align-center ga-1">

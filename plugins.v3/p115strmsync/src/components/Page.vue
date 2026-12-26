@@ -6,6 +6,10 @@ const props = defineProps({
   pluginId: { type: String, default: '' },
   sourcePluginId: { type: String, default: '' },
 })
+const emit = defineEmits(['layout'])
+
+// MP 3.x 宿主通过 layout 事件读取插件数据弹窗宽度；默认 80rem 会在 1040px 内容外留大片空白。
+emit('layout', { maxWidth: '65rem' })
 
 const loading = ref(false)
 const error = ref('')
@@ -368,11 +372,11 @@ async function showDiff(item) {
                 <VBtn v-if="selectedInstance.direction === 'cloud_to_local'" size="small" variant="tonal" @click="clearSnapshot(selectedInstance)">清除快照</VBtn>
               </div>
               <VRow dense>
-                <VCol cols="12" md="3">
+                <VCol cols="12" md="2">
                   <div class="text-caption text-medium-emphasis">来源</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.source_path || '—' }}</div>
                 </VCol>
-                <VCol cols="12" md="3">
+                <VCol cols="12" md="4">
                   <div class="text-caption text-medium-emphasis">目标</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.target_path || '—' }}</div>
                 </VCol>
