@@ -60,12 +60,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="ar-page">
-    <style scoped>
-      .ar-page { padding: 20px 24px 24px; }
-      .ar-page :deep(.v-card-text) { padding: 16px; }
-    </style>
-
+  <div class="pa-5">
     <div class="d-flex align-center ga-3 mb-4">
       <div>
         <div class="text-h6">最近识别记录</div>
@@ -112,9 +107,7 @@ onMounted(load)
           </thead>
           <tbody>
             <tr v-if="!items.length">
-              <td colspan="5" class="text-center text-medium-emphasis py-6">
-                {{ loading ? '读取中…' : '暂无识别记录' }}
-              </td>
+              <td colspan="5" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无识别记录' }}</td>
             </tr>
             <tr v-for="(item, index) in items" :key="`${item.time}-${index}`">
               <td class="text-no-wrap">{{ formatTime(item.time) }}</td>
@@ -127,9 +120,7 @@ onMounted(load)
                 <div><span class="text-medium-emphasis">TMDB：</span>{{ candidateLabel(item.tmdb) }}</div>
               </td>
               <td>
-                <VChip size="small" :color="item.status === 'success' ? 'success' : 'error'">
-                  {{ item.status === 'success' ? '成功' : '失败' }}
-                </VChip>
+                <VChip size="small" :color="item.status === 'success' ? 'success' : 'error'">{{ item.status === 'success' ? '成功' : '失败' }}</VChip>
               </td>
               <td class="text-no-wrap">{{ item.duration_ms }} ms</td>
             </tr>

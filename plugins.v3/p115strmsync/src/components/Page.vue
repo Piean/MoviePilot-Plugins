@@ -189,12 +189,7 @@ async function showDiff(item) {
 </script>
 
 <template>
-  <div class="p115-page">
-    <style scoped>
-      .p115-page { padding: 20px 24px 24px; }
-      .p115-page :deep(.v-card-text) { padding: 16px; }
-    </style>
-
+  <div class="pa-5">
     <div class="d-flex align-center ga-3 mb-4">
       <div>
         <div class="text-h6">115 STRM 同步助手</div>
@@ -250,99 +245,105 @@ async function showDiff(item) {
       <strong>115 签到不可用：</strong>{{ overview.capabilities.checkin_reason }}
     </VAlert>
 
-    <div class="text-subtitle-1 font-weight-medium mt-4 mb-3">同步实例</div>
-    <div v-if="!overview?.instances?.length" class="text-body-2 text-medium-emphasis mb-4">暂无同步实例，请先到配置页添加。</div>
-    <VCard v-for="item in overview?.instances || []" :key="item.id" variant="outlined" class="mb-3">
+    <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="d-flex align-center flex-wrap ga-2 mb-3">
-          <div class="text-subtitle-1 font-weight-medium">{{ item.name }}</div>
-          <VChip size="small" :color="item.enabled ? 'success' : 'grey'">{{ item.enabled ? '启用' : '禁用' }}</VChip>
-          <VChip size="small" variant="tonal">{{ directionLabel(item.direction) }}</VChip>
-          <VChip v-if="item.mp_target" size="small" color="secondary" variant="tonal">MP整理目标目录</VChip>
-          <VSpacer />
-          <VBtn size="small" color="primary" variant="tonal" :disabled="!item.enabled" @click="runInstance(item)">立即同步</VBtn>
-          <VBtn size="small" variant="tonal" @click="showDiff(item)">目录对比</VBtn>
-          <VBtn v-if="item.direction === 'cloud_to_local'" size="small" variant="text" @click="resetCursor(item)">重置游标</VBtn>
+        <div class="d-flex align-center mb-4">
+          <VIcon icon="mdi-swap-horizontal" color="primary" size="20" class="me-2" />
+          <span class="text-subtitle-1 font-weight-medium">同步实例</span>
         </div>
-        <VRow dense>
-          <VCol cols="12" md="3">
-            <div class="text-caption text-medium-emphasis">来源</div>
-            <div class="text-body-2 text-break">{{ item.source_path || '—' }}</div>
-          </VCol>
-          <VCol cols="12" md="3">
-            <div class="text-caption text-medium-emphasis">目标</div>
-            <div class="text-body-2 text-break">{{ item.target_path || '—' }}</div>
-          </VCol>
-          <VCol cols="12" md="6">
+        <div v-if="!overview?.instances?.length" class="text-body-2 text-medium-emphasis">暂无同步实例，请先到配置页添加。</div>
+        <VCard v-for="item in overview?.instances || []" :key="item.id" variant="tonal" class="mb-3">
+          <VCardText>
+            <div class="d-flex align-center flex-wrap ga-2 mb-3">
+              <div class="text-subtitle-1 font-weight-medium">{{ item.name }}</div>
+              <VChip size="small" :color="item.enabled ? 'success' : 'grey'">{{ item.enabled ? '启用' : '禁用' }}</VChip>
+              <VChip size="small" variant="tonal">{{ directionLabel(item.direction) }}</VChip>
+              <VChip v-if="item.mp_target" size="small" color="secondary" variant="tonal">MP整理目标目录</VChip>
+              <VSpacer />
+              <VBtn size="small" color="primary" variant="tonal" :disabled="!item.enabled" @click="runInstance(item)">立即同步</VBtn>
+              <VBtn size="small" variant="tonal" @click="showDiff(item)">目录对比</VBtn>
+              <VBtn v-if="item.direction === 'cloud_to_local'" size="small" variant="text" @click="resetCursor(item)">重置游标</VBtn>
+            </div>
             <VRow dense>
-              <VCol v-if="item.direction === 'cloud_to_local'" cols="6" md="4">
-                <div class="text-caption text-medium-emphasis">更新时间游标</div>
-                <div class="text-body-2">{{ formatTimestamp(item.cursor) }}</div>
+              <VCol cols="12" md="3">
+                <div class="text-caption text-medium-emphasis">来源</div>
+                <div class="text-body-2 text-break">{{ item.source_path || '—' }}</div>
               </VCol>
-              <VCol v-if="item.direction === 'cloud_to_local'" cols="6" md="4">
-                <div class="text-caption text-medium-emphasis">下次自动扫描</div>
-                <div class="text-body-2">{{ item.next_run_at ? formatTimestamp(item.next_run_at) : '—' }}</div>
+              <VCol cols="12" md="3">
+                <div class="text-caption text-medium-emphasis">目标</div>
+                <div class="text-body-2 text-break">{{ item.target_path || '—' }}</div>
               </VCol>
-              <VCol cols="12" :md="item.direction === 'cloud_to_local' ? 4 : 12">
-                <div class="text-caption text-medium-emphasis">最近运行</div>
-                <div v-if="lastRunOf(item)" class="text-body-2">
-                  {{ lastRunOf(item).success ? '成功' : '失败' }} · {{ formatTime(lastRunOf(item).finished_at) }}
-                </div>
-                <div v-if="lastRunOf(item)" class="text-caption" :class="lastRunOf(item).success ? 'text-medium-emphasis' : 'text-error'">
-                  {{ runSummary(lastRunOf(item)) }}
-                </div>
-                <div v-else class="text-body-2 text-medium-emphasis">尚未运行</div>
+              <VCol cols="12" md="6">
+                <VRow dense>
+                  <VCol v-if="item.direction === 'cloud_to_local'" cols="6" md="4">
+                    <div class="text-caption text-medium-emphasis">更新时间游标</div>
+                    <div class="text-body-2">{{ formatTimestamp(item.cursor) }}</div>
+                  </VCol>
+                  <VCol v-if="item.direction === 'cloud_to_local'" cols="6" md="4">
+                    <div class="text-caption text-medium-emphasis">下次自动扫描</div>
+                    <div class="text-body-2">{{ item.next_run_at ? formatTimestamp(item.next_run_at) : '—' }}</div>
+                  </VCol>
+                  <VCol cols="12" :md="item.direction === 'cloud_to_local' ? 4 : 12">
+                    <div class="text-caption text-medium-emphasis">最近运行</div>
+                    <div v-if="lastRunOf(item)" class="text-body-2">{{ lastRunOf(item).success ? '成功' : '失败' }} · {{ formatTime(lastRunOf(item).finished_at) }}</div>
+                    <div v-if="lastRunOf(item)" class="text-caption" :class="lastRunOf(item).success ? 'text-medium-emphasis' : 'text-error'">{{ runSummary(lastRunOf(item)) }}</div>
+                    <div v-else class="text-body-2 text-medium-emphasis">尚未运行</div>
+                  </VCol>
+                </VRow>
               </VCol>
             </VRow>
-          </VCol>
-        </VRow>
+          </VCardText>
+        </VCard>
       </VCardText>
     </VCard>
 
-    <div class="text-subtitle-1 font-weight-medium mt-5 mb-3">最近运行</div>
     <VCard variant="outlined">
-      <div style="overflow-x: auto">
-        <VTable density="comfortable" class="text-body-2">
-          <thead>
-            <tr>
-              <th class="text-no-wrap">完成时间</th>
-              <th>实例</th>
-              <th class="text-no-wrap">触发</th>
-              <th>结果</th>
-              <th>扫描</th>
-              <th>STRM</th>
-              <th>附件</th>
-              <th>上传</th>
-              <th>失败</th>
-              <th>跳过</th>
-              <th class="text-no-wrap">耗时</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="!overview?.runs?.length">
-              <td colspan="11" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
-            </tr>
-            <tr v-for="(run, index) in overview?.runs || []" :key="`${run.started_at}-${index}`">
-              <td class="text-no-wrap">{{ formatTime(run.finished_at) }}</td>
-              <td>{{ run.instance_name || run.instance_id }}</td>
-              <td class="text-no-wrap">{{ triggerLabel(run.trigger) }}</td>
-              <td>
-                <VChip size="small" :color="run.success ? 'success' : 'error'">{{ run.success ? '成功' : '失败' }}</VChip>
-                <div v-if="run.error || run.failures?.length" class="text-caption text-error" style="max-width: 320px; white-space: pre-wrap">
-                  {{ run.error || run.failures[0]?.error }}
-                </div>
-              </td>
-              <td>{{ run.scanned }}</td>
-              <td>{{ run.media_written }}</td>
-              <td>{{ run.sidecar_written }}</td>
-              <td>{{ run.uploaded }}</td>
-              <td>{{ run.failed }}</td>
-              <td>{{ run.skipped }}</td>
-              <td class="text-no-wrap">{{ run.duration_ms }} ms</td>
-            </tr>
-          </tbody>
-        </VTable>
-      </div>
+      <VCardText>
+        <div class="d-flex align-center mb-4">
+          <VIcon icon="mdi-history" color="primary" size="20" class="me-2" />
+          <span class="text-subtitle-1 font-weight-medium">最近运行</span>
+        </div>
+        <div style="overflow-x: auto">
+          <VTable density="comfortable" class="text-body-2">
+            <thead>
+              <tr>
+                <th class="text-no-wrap">完成时间</th>
+                <th>实例</th>
+                <th class="text-no-wrap">触发</th>
+                <th>结果</th>
+                <th>扫描</th>
+                <th>STRM</th>
+                <th>附件</th>
+                <th>上传</th>
+                <th>失败</th>
+                <th>跳过</th>
+                <th class="text-no-wrap">耗时</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!overview?.runs?.length">
+                <td colspan="11" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
+              </tr>
+              <tr v-for="(run, index) in overview?.runs || []" :key="`${run.started_at}-${index}`">
+                <td class="text-no-wrap">{{ formatTime(run.finished_at) }}</td>
+                <td>{{ run.instance_name || run.instance_id }}</td>
+                <td class="text-no-wrap">{{ triggerLabel(run.trigger) }}</td>
+                <td>
+                  <VChip size="small" :color="run.success ? 'success' : 'error'">{{ run.success ? '成功' : '失败' }}</VChip>
+                  <div v-if="run.error || run.failures?.length" class="text-caption text-error" style="max-width: 320px; white-space: pre-wrap">{{ run.error || run.failures[0]?.error }}</div>
+                </td>
+                <td>{{ run.scanned }}</td>
+                <td>{{ run.media_written }}</td>
+                <td>{{ run.sidecar_written }}</td>
+                <td>{{ run.uploaded }}</td>
+                <td>{{ run.failed }}</td>
+                <td>{{ run.skipped }}</td>
+                <td class="text-no-wrap">{{ run.duration_ms }} ms</td>
+              </tr>
+            </tbody>
+          </VTable>
+        </div>
+      </VCardText>
     </VCard>
 
     <VDialog v-model="diffDialog.visible" max-width="760">

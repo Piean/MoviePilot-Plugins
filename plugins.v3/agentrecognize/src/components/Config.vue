@@ -368,35 +368,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="ar-config">
-    <style scoped>
-      .ar-config { padding: 20px 24px 24px; }
-      .ar-config .sec-head { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
-      .ar-config .sec-head .sec-title { font-size: 0.95rem; font-weight: 600; }
-      .ar-config .sec-head .sec-sub { font-size: 0.78rem; opacity: 0.55; }
-      .ar-config :deep(.v-card) { border-radius: 8px; }
-      .ar-config :deep(.v-card-text) { padding: 16px; }
-      .ar-config :deep(.v-field__outline) { opacity: 0.9; }
-      .ar-config :deep(.v-row + .v-row) { margin-top: 14px; }
-    </style>
-
-    <!-- 头部 -->
-    <div class="mb-5">
-      <div class="d-flex align-center ga-3">
-        <VIcon icon="mdi-brain" color="primary" size="26" />
-        <span class="text-h6">AI 智能识别</span>
-      </div>
-      <div class="text-body-2 text-medium-emphasis mt-1">
-        按启用顺序依次尝试模型，双源（豆瓣 / TMDB）交叉校验一致后，用精确 ID 交给 MoviePilot 完成识别。
-      </div>
+  <div class="pa-5">
+    <div class="d-flex align-center mb-2">
+      <VIcon icon="mdi-brain" color="primary" size="26" class="me-2" />
+      <span class="text-h6">AI 智能识别</span>
+    </div>
+    <div class="text-body-2 text-medium-emphasis mb-5">
+      按启用顺序依次尝试模型，双源（豆瓣 / TMDB）交叉校验一致后，用精确 ID 交给 MoviePilot 完成识别。
     </div>
 
-    <!-- 识别范围与模式 -->
     <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="sec-head">
-          <VIcon icon="mdi-tune-variant" color="primary" size="20" />
-          <span class="sec-title">识别范围与模式</span>
+        <div class="d-flex align-center mb-4">
+          <VIcon icon="mdi-tune-variant" color="primary" size="20" class="me-2" />
+          <span class="text-subtitle-1 font-weight-medium">识别范围与模式</span>
         </div>
 
         <div class="d-flex align-center mb-4">
@@ -404,7 +389,7 @@ onBeforeUnmount(() => {
           <span class="text-caption text-medium-emphasis ms-3">关闭后不参与任何识别，直接交回 MP。</span>
         </div>
 
-        <VRow align="center" dense>
+        <VRow dense align="center">
           <VCol cols="12" sm="6" md="4">
             <VSelect v-model="config.trigger_scope" :items="triggerOptions" item-title="title" item-value="value" label="触发范围" hide-details="auto" />
           </VCol>
@@ -419,7 +404,7 @@ onBeforeUnmount(() => {
           </VCol>
         </VRow>
 
-        <VRow dense>
+        <VRow dense class="mt-3">
           <VCol cols="12">
             <VTextarea v-model="config.scope_paths" label="媒体库 / 存储目录白名单（每行一个，留空则不限制）" placeholder="/share/CACHEDEV3_DATA/Movie&#10;/share/CACHEDEV3_DATA/Drama" rows="2" hide-details="auto" persistent-placeholder />
             <div class="text-caption text-medium-emphasis mt-1">填写后只处理这些目录下的文件，避免订阅下载目录触发模型。</div>
@@ -428,60 +413,59 @@ onBeforeUnmount(() => {
       </VCardText>
     </VCard>
 
-    <!-- 模型优先级 -->
-    <div class="sec-head">
-      <VIcon icon="mdi-format-list-numbered" color="primary" size="20" />
-      <span class="sec-title">模型优先级</span>
-      <span class="sec-sub">从上到下依次尝试</span>
-    </div>
-
-    <VCard v-for="(model, index) in config.models" :key="model._uid" variant="outlined" class="mb-3" :class="{ 'opacity-60': !model.enabled }">
+    <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="d-flex align-center flex-wrap ga-2 mb-4">
-          <VChip size="small" color="primary" variant="tonal">#{{ index + 1 }}</VChip>
-          <VSwitch :model-value="model.enabled" color="primary" label="启用" density="compact" hide-details="auto" :error-messages="modelErrors(model._uid).enabled" @update:model-value="value => onEnabledChange(model._uid, value)" />
-          <VSwitch v-if="providerOption(model.provider).webSearch" v-model="model.web_search" color="secondary" label="联网搜索" density="compact" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'web_search')" />
-          <VSpacer />
-          <VBtn icon="mdi-arrow-up" size="small" variant="text" :disabled="index === 0" title="上移" @click="moveModel(index, -1)" />
-          <VBtn icon="mdi-arrow-down" size="small" variant="text" :disabled="index === config.models.length - 1" title="下移" @click="moveModel(index, 1)" />
-          <VBtn icon="mdi-delete-outline" size="small" variant="text" color="error" :disabled="config.models.length <= 1" title="删除" @click="removeModel(index)" />
+        <div class="d-flex align-center mb-4">
+          <VIcon icon="mdi-format-list-numbered" color="primary" size="20" class="me-2" />
+          <span class="text-subtitle-1 font-weight-medium">模型优先级</span>
+          <span class="text-caption text-medium-emphasis ms-2">从上到下依次尝试</span>
         </div>
 
-        <VRow dense align="center">
-          <VCol cols="12" md="3">
-            <VTextField v-model="model.name" label="备注名" placeholder="主模型" hide-details="auto" />
-          </VCol>
-          <VCol cols="12" md="4">
-            <VSelect :model-value="model.provider" :items="providerOptions" item-title="title" item-value="value" label="提供商" hide-details="auto" :disabled="!model.enabled" @update:model-value="value => onProviderChange(model._uid, value)" />
-          </VCol>
-          <VCol cols="12" md="3">
-            <VTextField v-model="model.model" label="模型 ID" placeholder="deepseek-flash" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).model" @update:model-value="onFieldChange(model._uid, 'model')" />
-          </VCol>
-          <VCol cols="6" md="2">
-            <VTextField v-model.number="model.timeout_seconds" type="number" min="1" max="600" step="1" label="超时(秒)" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).timeout_seconds" @update:model-value="onFieldChange(model._uid, 'timeout_seconds')" />
-          </VCol>
-        </VRow>
+        <VCard v-for="(model, index) in config.models" :key="model._uid" variant="tonal" class="mb-3" :class="{ 'opacity-60': !model.enabled }">
+          <VCardText>
+            <div class="d-flex align-center flex-wrap mb-4">
+              <VSwitch :model-value="model.enabled" color="primary" label="启用" density="compact" hide-details="auto" :error-messages="modelErrors(model._uid).enabled" @update:model-value="value => onEnabledChange(model._uid, value)" />
+              <VSwitch v-if="providerOption(model.provider).webSearch" v-model="model.web_search" color="secondary" label="联网搜索" density="compact" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'web_search')" />
+              <VSpacer />
+              <VBtn icon="mdi-arrow-up" size="small" variant="text" :disabled="index === 0" title="上移" @click="moveModel(index, -1)" />
+              <VBtn icon="mdi-arrow-down" size="small" variant="text" :disabled="index === config.models.length - 1" title="下移" @click="moveModel(index, 1)" />
+              <VBtn icon="mdi-delete-outline" size="small" variant="text" color="error" :disabled="config.models.length <= 1" title="删除" @click="removeModel(index)" />
+            </div>
 
-        <VRow dense align="center">
-          <VCol cols="12" md="10">
-            <VTextField v-model="model.api_key" type="password" autocomplete="new-password" label="API Key" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'api_key')" />
-          </VCol>
-          <VCol cols="12" md="2">
-            <VBtn :color="testButtonColor(model._uid)" variant="tonal" :loading="testStateOf(model._uid).phase === 'loading'" :disabled="!model.enabled || testStateOf(model._uid).phase === 'loading'" :title="testStateOf(model._uid).message || '测试连接'" block @click="testModel(index)">
-              {{ testButtonText(model._uid) }}
-            </VBtn>
-          </VCol>
-          <VCol v-if="model.provider === 'custom'" cols="12">
-            <VTextField v-model="model.base_url" label="自定义 Base URL" placeholder="https://api.example.com/v1" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).base_url" @update:model-value="onFieldChange(model._uid, 'base_url')" />
-          </VCol>
-        </VRow>
+            <VRow dense align="center">
+              <VCol cols="12" md="3">
+                <VTextField v-model="model.name" label="备注名" placeholder="主模型" hide-details="auto" />
+              </VCol>
+              <VCol cols="12" md="4">
+                <VSelect :model-value="model.provider" :items="providerOptions" item-title="title" item-value="value" label="提供商" hide-details="auto" :disabled="!model.enabled" @update:model-value="value => onProviderChange(model._uid, value)" />
+              </VCol>
+              <VCol cols="12" md="3">
+                <VTextField v-model="model.model" label="模型 ID" placeholder="deepseek-flash" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).model" @update:model-value="onFieldChange(model._uid, 'model')" />
+              </VCol>
+              <VCol cols="6" md="2">
+                <VTextField v-model.number="model.timeout_seconds" type="number" min="1" max="600" step="1" label="超时(秒)" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).timeout_seconds" @update:model-value="onFieldChange(model._uid, 'timeout_seconds')" />
+              </VCol>
+            </VRow>
+
+            <VRow dense align="center" class="mt-3">
+              <VCol cols="12" md="10">
+                <VTextField v-model="model.api_key" type="password" autocomplete="new-password" label="API Key" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'api_key')" />
+              </VCol>
+              <VCol cols="12" md="2">
+                <VBtn :color="testButtonColor(model._uid)" variant="tonal" :loading="testStateOf(model._uid).phase === 'loading'" :disabled="!model.enabled || testStateOf(model._uid).phase === 'loading'" :title="testStateOf(model._uid).message || '测试连接'" block @click="testModel(index)">{{ testButtonText(model._uid) }}</VBtn>
+              </VCol>
+              <VCol v-if="model.provider === 'custom'" cols="12">
+                <VTextField v-model="model.base_url" label="自定义 Base URL" placeholder="https://api.example.com/v1" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).base_url" @update:model-value="onFieldChange(model._uid, 'base_url')" />
+              </VCol>
+            </VRow>
+          </VCardText>
+        </VCard>
+
+        <VBtn variant="tonal" color="primary" prepend-icon="mdi-plus" block @click="addModel">新增模型</VBtn>
       </VCardText>
     </VCard>
 
-    <VBtn variant="tonal" color="primary" prepend-icon="mdi-plus" block @click="addModel">新增模型</VBtn>
-
-    <!-- 底部操作 -->
-    <div class="d-flex justify-end ga-2 mt-6">
+    <div class="d-flex justify-end ga-2 pt-2">
       <VBtn variant="text" @click="emit('close')">关闭</VBtn>
       <VBtn color="primary" variant="flat" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
     </div>
