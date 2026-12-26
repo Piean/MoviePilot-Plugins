@@ -136,14 +136,35 @@ function runSummary(run) {
   if (!run) return '尚未运行'
   if (run.error) return run.error
   if (run.direction === 'local_to_cloud') {
-    return `扫描 ${run.scanned || 0} · 上传 ${run.uploaded || 0} · 已存在 ${run.upload_unchanged || 0} · 跳过 ${run.skipped || 0} · 失败 ${run.failed || 0}`
+    return `上传 ${run.uploaded || 0} · STRM ${run.media_written || 0} · 失败 ${run.failed || 0}`
   }
-  return `扫描 ${run.scanned || 0} · 新增 ${run.new_files || 0} · STRM ${run.media_written || 0} · 附件 ${run.sidecar_written || 0} · 跳过 ${run.skipped || 0} · 失败 ${run.failed || 0}`
+  return `新增 ${run.new_files || 0} · 同步 ${run.media_written || 0} · 失败 ${run.failed || 0}`
 }
 
 function syncCount(stats, direction) {
   return direction === 'local_to_cloud' ? (stats.uploaded || 0) : (stats.media_written || 0)
 }
+
+const selectedStatItems = computed(() => {
+  const item = selectedInstance.value
+  if (!item) return []
+  const stats = selectedStats.value || {}
+  if (item.direction === 'local_to_cloud') {
+    return [
+      { label: '上传', value: stats.uploaded || 0 },
+      { label: 'STRM', value: stats.media_written || 0 },
+      { label: '跳过', value: stats.skipped || 0 },
+      { label: '失败', value: stats.failed || 0 },
+    ]
+  }
+  return [
+    { label: '快照', value: item.snapshot_count != null ? item.snapshot_count : '—' },
+    { label: '新增', value: stats.new_files || 0 },
+    { label: '同步', value: syncCount(stats, item.direction) },
+    { label: '跳过', value: stats.skipped || 0 },
+    { label: '失败', value: stats.failed || 0 },
+  ]
+})
 
 async function load() {
   loading.value = true
@@ -340,7 +361,7 @@ async function showDiff(item) {
                   <div class="text-caption text-medium-emphasis">来源</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.source_path || '—' }}</div>
                 </VCol>
-                <VCol cols="12" md="4">
+                <VCol cols="12" md="3">
                   <div class="text-caption text-medium-emphasis">目标</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.target_path || '—' }}</div>
                 </VCol>
@@ -354,13 +375,10 @@ async function showDiff(item) {
                     <div class="text-body-2">本地实时监听</div>
                   </template>
                 </VCol>
-                <VCol cols="12" md="3">
+                <VCol cols="12" md="4">
                   <div class="text-caption text-medium-emphasis">24H 同步统计</div>
                   <div class="text-body-2 d-flex flex-wrap" style="gap: 2px 10px">
-                    <span class="text-no-wrap">快照文件 {{ selectedInstance.direction === 'cloud_to_local' && selectedInstance.snapshot_count != null ? selectedInstance.snapshot_count : '—' }}</span>
-                    <span class="text-no-wrap">新增 {{ selectedStats.new_files || 0 }}</span>
-                    <span class="text-no-wrap">同步 {{ syncCount(selectedStats, selectedInstance.direction) }}</span>
-                    <span class="text-no-wrap">失败 {{ selectedStats.failed || 0 }}</span>
+                    <span v-for="stat in selectedStatItems" :key="stat.label" class="text-no-wrap">{{ stat.label }} {{ stat.value }}</span>
                   </div>
                 </VCol>
               </VRow>
@@ -385,8 +403,9 @@ async function showDiff(item) {
                 <th>结果</th>
                 <template v-if="selectedInstance?.direction === 'local_to_cloud'">
                   <th>扫描</th>
+                  <th>新增</th>
+                  <th>STRM</th>
                   <th>上传</th>
-                  <th>已存在</th>
                   <th>跳过</th>
                   <th>失败</th>
                 </template>
@@ -394,7 +413,7 @@ async function showDiff(item) {
                   <th>扫描</th>
                   <th>新增</th>
                   <th>STRM</th>
-                  <th>附件</th>
+                  <th>下载</th>
                   <th>跳过</th>
                   <th>失败</th>
                 </template>
@@ -403,7 +422,7 @@ async function showDiff(item) {
             </thead>
             <tbody>
               <tr v-if="!selectedRuns.length">
-                <td :colspan="selectedInstance?.direction === 'local_to_cloud' ? 9 : 10" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
+                <td colspan="10" class="text-center text-medium-emphasis py-6">{{ loading ? '读取中…' : '暂无运行记录' }}</td>
               </tr>
               <tr v-for="(run, index) in selectedRuns" :key="`${run.started_at}-${index}`">
                 <td class="text-no-wrap">{{ formatTime(run.finished_at) }}</td>
@@ -414,8 +433,9 @@ async function showDiff(item) {
                 </td>
                 <template v-if="selectedInstance?.direction === 'local_to_cloud'">
                   <td>{{ run.scanned || 0 }}</td>
+                  <td>{{ run.new_files || 0 }}</td>
+                  <td>{{ run.media_written || 0 }}</td>
                   <td>{{ run.uploaded || 0 }}</td>
-                  <td>{{ run.upload_unchanged || 0 }}</td>
                   <td>{{ run.skipped || 0 }}</td>
                   <td>{{ run.failed || 0 }}</td>
                 </template>
