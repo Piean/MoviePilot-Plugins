@@ -62,18 +62,14 @@ onMounted(load)
 <template>
   <div class="ar-page">
     <style scoped>
-      .ar-page { padding: 20px 24px; }
-      .ar-page :deep(.v-card-text) { padding: 14px 16px; }
+      .ar-page { padding: 20px 24px 24px; }
+      .ar-page :deep(.v-card-text) { padding: 16px; }
     </style>
 
     <div class="d-flex align-center ga-3 mb-4">
       <div>
-        <div class="d-flex align-center ga-2">
-          <span class="text-h6">最近识别记录</span>
-        </div>
-        <div class="text-caption text-medium-emphasis mt-1">
-          仅保留最近 {{ total || 50 }} 条识别摘要；不记录密钥或完整提示词。
-        </div>
+        <div class="text-h6">最近识别记录</div>
+        <div class="text-caption text-medium-emphasis mt-1">仅保留最近 {{ total || 50 }} 条识别摘要；不记录密钥或完整提示词。</div>
       </div>
       <VSpacer />
       <VBtn color="primary" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</VBtn>
@@ -83,19 +79,19 @@ onMounted(load)
 
     <VRow class="mb-4">
       <VCol cols="4">
-        <VCard variant="tonal" class="pa-3">
+        <VCard variant="tonal" class="pa-4">
           <div class="text-caption text-medium-emphasis">识别记录</div>
           <div class="text-h5 mt-1">{{ stats.attempts }}</div>
         </VCard>
       </VCol>
       <VCol cols="4">
-        <VCard variant="tonal" color="success" class="pa-3">
+        <VCard variant="tonal" color="success" class="pa-4">
           <div class="text-caption">成功</div>
           <div class="text-h5 mt-1">{{ stats.success }}</div>
         </VCard>
       </VCol>
       <VCol cols="4">
-        <VCard variant="tonal" color="error" class="pa-3">
+        <VCard variant="tonal" color="error" class="pa-4">
           <div class="text-caption">失败</div>
           <div class="text-h5 mt-1">{{ failedCount() }}</div>
         </VCard>

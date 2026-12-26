@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import DirPickerDialog from './DirPickerDialog.vue'
 
@@ -368,21 +368,20 @@ async function compareDirectory(item) {
 <template>
   <div class="p115-config">
     <style scoped>
-      .p115-config { padding: 20px 24px; }
-      .p115-config .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
-      .p115-config .card-head .head-title { font-size: 0.95rem; font-weight: 600; white-space: nowrap; }
-      .p115-config .card-head .head-sub { font-size: 0.78rem; color: rgba(var(--v-theme-on-surface), 0.55); white-space: nowrap; }
+      .p115-config { padding: 20px 24px 24px; }
+      .p115-config .sec-head { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+      .p115-config .sec-head .sec-title { font-size: 0.95rem; font-weight: 600; }
+      .p115-config .sec-head .sec-sub { font-size: 0.78rem; opacity: 0.55; }
       .p115-config :deep(.v-card) { border-radius: 8px; }
-      .p115-config :deep(.v-card-text) { padding: 14px 16px; }
-      .p115-config :deep(.v-field) { min-width: 0; }
+      .p115-config :deep(.v-card-text) { padding: 16px; }
+      .p115-config :deep(.v-row + .v-row) { margin-top: 14px; }
     </style>
 
     <!-- 头部 -->
-    <div class="mb-4">
+    <div class="mb-5">
       <div class="d-flex align-center ga-3">
-        <VIcon icon="mdi-folder-sync-outline" color="primary" size="24" />
+        <VIcon icon="mdi-folder-sync-outline" color="primary" size="26" />
         <span class="text-h6">115 STRM 同步助手</span>
-        <VChip size="small" variant="tonal" color="primary">v3.0.0</VChip>
       </div>
       <div class="text-body-2 text-medium-emphasis mt-1">
         绑定 MP 内置 u115 存储，115 → 本地生成 STRM；本地 → 115 上传后变 STRM。
@@ -392,22 +391,22 @@ async function compareDirectory(item) {
     <!-- 基础 -->
     <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="card-head">
-          <VIcon icon="mdi-cog-outline" color="primary" size="18" />
-          <span class="head-title">基础</span>
+        <div class="sec-head">
+          <VIcon icon="mdi-cog-outline" color="primary" size="20" />
+          <span class="sec-title">基础</span>
         </div>
         <VRow dense align="center">
           <VCol cols="6" sm="3">
-            <VSwitch v-model="config.enabled" color="primary" label="启用插件" density="comfortable" hide-details="auto" />
+            <VSwitch v-model="config.enabled" color="primary" label="启用插件" hide-details="auto" />
           </VCol>
           <VCol cols="6" sm="3">
-            <VSwitch v-model="config.notify_enabled" color="primary" label="通知" density="comfortable" hide-details="auto" />
+            <VSwitch v-model="config.notify_enabled" color="primary" label="通知" hide-details="auto" />
           </VCol>
           <VCol cols="12" sm="3">
-            <VSelect v-model="config.notify_language" :items="languageOptions" item-title="title" item-value="value" label="通知语言" density="comfortable" hide-details="auto" />
+            <VSelect v-model="config.notify_language" :items="languageOptions" item-title="title" item-value="value" label="通知语言" hide-details="auto" />
           </VCol>
           <VCol cols="12" sm="3">
-            <VSwitch :model-value="false" color="primary" label="115 签到（不可用）" disabled density="comfortable" hide-details="auto" />
+            <VSwitch :model-value="false" color="primary" label="115 签到（不可用）" disabled hide-details="auto" />
           </VCol>
         </VRow>
         <div class="text-caption text-medium-emphasis mt-2">
@@ -419,14 +418,14 @@ async function compareDirectory(item) {
     <!-- 115 存储 -->
     <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="card-head">
-          <VIcon icon="mdi-cloud-outline" color="primary" size="18" />
-          <span class="head-title">115 存储</span>
-          <span class="head-sub">来自 MP 设置 → 存储，不保存 Cookie</span>
+        <div class="sec-head">
+          <VIcon icon="mdi-cloud-outline" color="primary" size="20" />
+          <span class="sec-title">115 存储</span>
+          <span class="sec-sub">来自 MP 设置 → 存储，不保存 Cookie</span>
         </div>
         <VRow dense align="center">
           <VCol cols="12" md="7">
-            <VSelect v-model="config.storage_id" :items="storageItems" item-title="title" item-value="value" label="内置 u115 存储实例（留空自动选第一个）" density="comfortable" :loading="storageLoading" :menu-props="{ maxHeight: 320 }" hide-details="auto" />
+            <VSelect v-model="config.storage_id" :items="storageItems" item-title="title" item-value="value" label="内置 u115 存储实例（留空自动选第一个）" :loading="storageLoading" :menu-props="{ maxHeight: 320 }" hide-details="auto" />
           </VCol>
         </VRow>
         <VAlert v-if="storageError" type="warning" variant="tonal" density="compact" class="mt-3">{{ storageError }}</VAlert>
@@ -436,51 +435,51 @@ async function compareDirectory(item) {
     <!-- 同步设置 -->
     <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="card-head">
-          <VIcon icon="mdi-tune-variant" color="primary" size="18" />
-          <span class="head-title">同步设置</span>
-          <span class="head-sub">按快照文件数 5 / 10 / 15 / 30 分钟自适应</span>
+        <div class="sec-head">
+          <VIcon icon="mdi-tune-variant" color="primary" size="20" />
+          <span class="sec-title">同步设置</span>
+          <span class="sec-sub">按快照文件数 5 / 10 / 15 / 30 分钟自适应</span>
         </div>
 
         <VRow dense align="center">
           <VCol cols="12" md="6">
-            <VCombobox v-model="config.cloud_extensions" :items="defaultCloudOptions" multiple chips closable-chips label="保留在 115 的文件类型" density="comfortable" hide-details="auto" :delimiters="[',', ' ']" @update:model-value="extensionError = ''" />
+            <VCombobox v-model="config.cloud_extensions" :items="defaultCloudOptions" multiple chips closable-chips label="保留在 115 的文件类型" hide-details="auto" :delimiters="[',', ' ']" @update:model-value="extensionError = ''" />
           </VCol>
           <VCol cols="12" md="6">
-            <VCombobox v-model="config.local_extensions" :items="defaultLocalOptions" multiple chips closable-chips label="保留在本地的文件类型（.strm 固定）" density="comfortable" hide-details="auto" :delimiters="[',', ' ']" @update:model-value="extensionError = ''" />
+            <VCombobox v-model="config.local_extensions" :items="defaultLocalOptions" multiple chips closable-chips label="保留在本地的文件类型（.strm 固定）" hide-details="auto" :delimiters="[',', ' ']" @update:model-value="extensionError = ''" />
           </VCol>
           <VCol v-if="extensionError" cols="12">
             <VAlert type="error" variant="tonal" density="compact">{{ extensionError }}</VAlert>
           </VCol>
 
           <VCol cols="12" md="4">
-            <VSelect v-model="config.bluray_mode" :items="blurayOptions" item-title="title" item-value="value" label="蓝光原盘 / ISO" density="comfortable" hide-details="auto" />
+            <VSelect v-model="config.bluray_mode" :items="blurayOptions" item-title="title" item-value="value" label="蓝光原盘 / ISO" hide-details="auto" />
           </VCol>
           <VCol cols="12" md="4">
-            <VSelect v-model="config.url_format" :items="urlFormatOptions" item-title="title" item-value="value" label="STRM URL 格式" density="comfortable" hide-details="auto" />
+            <VSelect v-model="config.url_format" :items="urlFormatOptions" item-title="title" item-value="value" label="STRM URL 格式" hide-details="auto" />
           </VCol>
           <VCol cols="12" md="4">
             <div class="d-flex align-center ga-4">
-              <VSwitch v-model="config.url_encode" color="primary" label="URL 编码" density="comfortable" hide-details="auto" />
-              <VSwitch v-model="config.scrape_enabled" color="primary" label="自动刮削" density="comfortable" hide-details="auto" />
+              <VSwitch v-model="config.url_encode" color="primary" label="URL 编码" hide-details="auto" />
+              <VSwitch v-model="config.scrape_enabled" color="primary" label="自动刮削" hide-details="auto" />
             </div>
           </VCol>
 
           <VCol cols="6" md="3">
-            <VTextField v-model.number="config.min_file_size" type="number" label="最小大小(字节)" density="comfortable" hide-details="auto" />
+            <VTextField v-model.number="config.min_file_size" type="number" label="最小大小(字节)" hide-details="auto" />
           </VCol>
           <VCol cols="6" md="9">
-            <VTextField v-model="config.moviepilot_address" label="MoviePilot 根地址（留空自动取 MP 设置）" placeholder="http://192.168.1.10:3000" density="comfortable" hide-details="auto" />
+            <VTextField v-model="config.moviepilot_address" label="MoviePilot 根地址（留空自动取 MP 设置）" placeholder="http://192.168.1.10:3000" hide-details="auto" />
           </VCol>
           <VCol cols="12">
-            <VTextField v-model="config.blacklist" label="文件名黑名单（换行分隔）" density="comfortable" hide-details="auto" />
+            <VTextField v-model="config.blacklist" label="文件名黑名单（换行分隔）" hide-details="auto" />
           </VCol>
         </VRow>
         <div class="text-caption text-medium-emphasis mt-2">
           STRM 是单文件 URL，无法表达 BDMV 多分片或挂载 ISO；完整原盘播放请用 FUSE / CloudDrive2 挂载。
         </div>
 
-        <VExpansionPanels variant="accordion" flat density="comfortable" class="mt-3">
+        <VExpansionPanels variant="accordion" flat class="mt-3">
           <VExpansionPanel title="自定义 URL / 文件名模板">
             <VExpansionPanelText>
               <div class="text-caption text-medium-emphasis mb-3">
@@ -488,22 +487,22 @@ async function compareDirectory(item) {
               </div>
               <VRow dense align="center">
                 <VCol cols="12" md="6">
-                  <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" density="comfortable" hide-details="auto" />
+                  <VSwitch v-model="config.url_template_enabled" color="primary" label="启用 URL 模板" hide-details="auto" />
                 </VCol>
                 <VCol cols="12" md="6">
-                  <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" density="comfortable" hide-details="auto" />
+                  <VSwitch v-model="config.filename_template_enabled" color="primary" label="启用文件名模板" hide-details="auto" />
                 </VCol>
                 <VCol v-if="config.url_template_enabled" cols="12" md="6">
-                  <VTextarea v-model="config.url_template" label="URL 基础模板" rows="2" auto-grow density="comfortable" hide-details="auto" />
+                  <VTextarea v-model="config.url_template" label="URL 基础模板" rows="2" auto-grow hide-details="auto" />
                 </VCol>
                 <VCol v-if="config.url_template_enabled" cols="12" md="6">
-                  <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext => template）" rows="2" auto-grow density="comfortable" hide-details="auto" />
+                  <VTextarea v-model="config.url_template_custom" label="扩展名特定 URL 模板（ext => template）" rows="2" auto-grow hide-details="auto" />
                 </VCol>
                 <VCol v-if="config.filename_template_enabled" cols="12" md="6">
-                  <VTextarea v-model="config.filename_template" label="文件名基础模板" rows="2" auto-grow density="comfortable" hide-details="auto" />
+                  <VTextarea v-model="config.filename_template" label="文件名基础模板" rows="2" auto-grow hide-details="auto" />
                 </VCol>
                 <VCol v-if="config.filename_template_enabled" cols="12" md="6">
-                  <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext => template）" rows="2" auto-grow density="comfortable" hide-details="auto" />
+                  <VTextarea v-model="config.filename_template_custom" label="扩展名特定文件名模板（ext => template）" rows="2" auto-grow hide-details="auto" />
                 </VCol>
               </VRow>
             </VExpansionPanelText>
@@ -513,10 +512,10 @@ async function compareDirectory(item) {
     </VCard>
 
     <!-- 同步实例 -->
-    <div class="d-flex align-center ga-2 mb-3">
-      <VIcon icon="mdi-swap-horizontal" color="primary" size="18" />
-      <span class="text-subtitle-2 font-weight-medium">同步实例</span>
-      <span class="text-caption text-medium-emphasis">每个实例一个方向，独立来源与目标</span>
+    <div class="sec-head">
+      <VIcon icon="mdi-swap-horizontal" color="primary" size="20" />
+      <span class="sec-title">同步实例</span>
+      <span class="sec-sub">每个实例一个方向，独立来源与目标</span>
     </div>
 
     <VAlert v-if="!config.instances.length" type="info" variant="tonal" density="compact" class="mb-3">
@@ -525,9 +524,9 @@ async function compareDirectory(item) {
 
     <VCard v-for="(item, index) in config.instances" :key="item.id" variant="outlined" class="mb-3">
       <VCardText>
-        <div class="d-flex align-center flex-wrap ga-2 mb-3">
+        <div class="d-flex align-center flex-wrap ga-2 mb-4">
           <VChip size="small" color="primary" variant="tonal">#{{ index + 1 }}</VChip>
-          <VTextField v-model="item.name" label="实例名称" density="comfortable" hide-details="auto" style="max-width: 240px" />
+          <VTextField v-model="item.name" label="实例名称" hide-details="auto" style="max-width: 240px" />
           <VSwitch :model-value="item.enabled" color="primary" label="启用" density="compact" hide-details="auto" @update:model-value="value => { item.enabled = Boolean(value); clearError(item.id) }" />
           <VSpacer />
           <VBtn icon="mdi-arrow-up" size="small" variant="text" :disabled="index === 0" title="上移" @click="moveInstance(index, -1)" />
@@ -537,27 +536,27 @@ async function compareDirectory(item) {
 
         <VRow dense align="center">
           <VCol cols="12" md="4">
-            <VSelect v-model="item.direction" :items="directionOptions" item-title="title" item-value="value" label="同步方向" density="comfortable" hide-details="auto" @update:model-value="onDirectionChange(item)" />
+            <VSelect v-model="item.direction" :items="directionOptions" item-title="title" item-value="value" label="同步方向" hide-details="auto" @update:model-value="onDirectionChange(item)" />
           </VCol>
           <VCol cols="12" md="4">
-            <VTextField :model-value="item.source_path" :label="item.direction === 'cloud_to_local' ? '115 来源文件夹' : '本地来源文件夹'" placeholder="点击选择文件夹" readonly density="comfortable" hide-details="auto" @click="openDirPicker(item, 'source_path')">
+            <VTextField :model-value="item.source_path" :label="item.direction === 'cloud_to_local' ? '115 来源文件夹' : '本地来源文件夹'" placeholder="点击选择文件夹" readonly hide-details="auto" @click="openDirPicker(item, 'source_path')">
               <template #append-inner>
                 <VBtn icon="mdi-folder-search-outline" size="small" variant="text" title="选择文件夹" @click.stop="openDirPicker(item, 'source_path')" />
               </template>
             </VTextField>
           </VCol>
           <VCol cols="12" md="4">
-            <VTextField :model-value="item.target_path" :label="item.direction === 'cloud_to_local' ? '本地目标文件夹' : '115 目标文件夹'" placeholder="点击选择文件夹" readonly density="comfortable" hide-details="auto" @click="openDirPicker(item, 'target_path')">
+            <VTextField :model-value="item.target_path" :label="item.direction === 'cloud_to_local' ? '本地目标文件夹' : '115 目标文件夹'" placeholder="点击选择文件夹" readonly hide-details="auto" @click="openDirPicker(item, 'target_path')">
               <template #append-inner>
                 <VBtn icon="mdi-folder-search-outline" size="small" variant="text" title="选择文件夹" @click.stop="openDirPicker(item, 'target_path')" />
               </template>
             </VTextField>
           </VCol>
           <VCol cols="12" md="4">
-            <VTextField type="datetime-local" label="起始更新时间（留空=全量）" density="comfortable" hide-details="auto" :model-value="tsToInput(item.start_time)" @update:model-value="value => setStartTime(item, value)" />
+            <VTextField type="datetime-local" label="起始更新时间（留空=全量）" hide-details="auto" :model-value="tsToInput(item.start_time)" @update:model-value="value => setStartTime(item, value)" />
           </VCol>
           <VCol v-if="item.direction === 'cloud_to_local'" cols="12" md="8" class="d-flex align-center">
-            <VSwitch v-model="item.mp_target" color="primary" label="MP 整理目标目录（TransferComplete 事件近实时）" density="comfortable" hide-details="auto" />
+            <VSwitch v-model="item.mp_target" color="primary" label="MP 整理目标目录（TransferComplete 事件近实时）" hide-details="auto" />
           </VCol>
         </VRow>
 
@@ -591,7 +590,7 @@ async function compareDirectory(item) {
 
     <DirPickerDialog v-model="dirPicker.visible" :api="api" :plugin-id="pluginId" :mode="dirPicker.mode" :initial-path="dirPicker.initialPath" :title="dirPicker.title" @select="onDirSelected" />
 
-    <div class="d-flex justify-end ga-2 mt-5">
+    <div class="d-flex justify-end ga-2 mt-6">
       <VBtn variant="text" @click="emit('close')">关闭</VBtn>
       <VBtn color="primary" variant="flat" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
     </div>

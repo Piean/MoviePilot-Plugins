@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { onMounted, reactive, ref } from 'vue'
 
 const props = defineProps({
@@ -191,16 +191,13 @@ async function showDiff(item) {
 <template>
   <div class="p115-page">
     <style scoped>
-      .p115-page { padding: 20px 24px; }
-      .p115-page :deep(.v-card-text) { padding: 14px 16px; }
+      .p115-page { padding: 20px 24px 24px; }
+      .p115-page :deep(.v-card-text) { padding: 16px; }
     </style>
 
     <div class="d-flex align-center ga-3 mb-4">
       <div>
-        <div class="d-flex align-center ga-2">
-          <span class="text-h6">115 STRM 同步助手</span>
-          <VChip size="small" variant="tonal" color="primary">v3.0.0</VChip>
-        </div>
+        <div class="text-h6">115 STRM 同步助手</div>
         <div class="text-caption text-medium-emphasis mt-1">115 源生成 STRM；本地源上传后变 STRM。仅同步 115，不含媒体服务器。</div>
       </div>
       <VSpacer />

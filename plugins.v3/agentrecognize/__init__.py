@@ -1,4 +1,4 @@
-"""
+﻿"""
 AgentRecognize：MoviePilot V3 双源 AI 识别插件。
 
 模型一次返回豆瓣 / TMDB 两份 mediainfo 与 same_media 判断；模型阶段
@@ -172,7 +172,7 @@ class AgentRecognize(_PluginBase):
     plugin_name = "AI智能识别"
     plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "3.0.0"
+    plugin_version = "3.1.0"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10

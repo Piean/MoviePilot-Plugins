@@ -370,75 +370,74 @@ onBeforeUnmount(() => {
 <template>
   <div class="ar-config">
     <style scoped>
-      .ar-config { padding: 20px 24px; }
-      .ar-config .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
-      .ar-config .card-head .head-title { font-size: 0.95rem; font-weight: 600; white-space: nowrap; }
-      .ar-config .card-head .head-sub { font-size: 0.78rem; color: rgba(var(--v-theme-on-surface), 0.55); white-space: nowrap; }
+      .ar-config { padding: 20px 24px 24px; }
+      .ar-config .sec-head { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+      .ar-config .sec-head .sec-title { font-size: 0.95rem; font-weight: 600; }
+      .ar-config .sec-head .sec-sub { font-size: 0.78rem; opacity: 0.55; }
       .ar-config :deep(.v-card) { border-radius: 8px; }
-      .ar-config :deep(.v-card-text) { padding: 14px 16px; }
-      .ar-config :deep(.v-field) { min-width: 0; }
-      .ar-config :deep(.v-select .v-field) { min-width: 0; }
+      .ar-config :deep(.v-card-text) { padding: 16px; }
+      .ar-config :deep(.v-field__outline) { opacity: 0.9; }
+      .ar-config :deep(.v-row + .v-row) { margin-top: 14px; }
     </style>
 
     <!-- 头部 -->
-    <div class="mb-4">
+    <div class="mb-5">
       <div class="d-flex align-center ga-3">
-        <VIcon icon="mdi-brain" color="primary" size="24" />
+        <VIcon icon="mdi-brain" color="primary" size="26" />
         <span class="text-h6">AI 智能识别</span>
-        <VChip size="small" variant="tonal" color="primary">v3.0.0</VChip>
       </div>
       <div class="text-body-2 text-medium-emphasis mt-1">
         按启用顺序依次尝试模型，双源（豆瓣 / TMDB）交叉校验一致后，用精确 ID 交给 MoviePilot 完成识别。
       </div>
     </div>
 
-    <!-- 启用与识别范围 -->
+    <!-- 识别范围与模式 -->
     <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="card-head">
-          <VIcon icon="mdi-tune-variant" color="primary" size="18" />
-          <span class="head-title">识别范围与模式</span>
+        <div class="sec-head">
+          <VIcon icon="mdi-tune-variant" color="primary" size="20" />
+          <span class="sec-title">识别范围与模式</span>
         </div>
 
-        <div class="d-flex align-center mb-3">
-          <VSwitch v-model="config.enabled" color="primary" label="启用插件" density="comfortable" hide-details="auto" />
+        <div class="d-flex align-center mb-4">
+          <VSwitch v-model="config.enabled" color="primary" label="启用插件" hide-details="auto" />
           <span class="text-caption text-medium-emphasis ms-3">关闭后不参与任何识别，直接交回 MP。</span>
         </div>
 
         <VRow align="center" dense>
           <VCol cols="12" sm="6" md="4">
-            <VSelect v-model="config.trigger_scope" :items="triggerOptions" item-title="title" item-value="value" label="触发范围" density="comfortable" hide-details="auto" />
+            <VSelect v-model="config.trigger_scope" :items="triggerOptions" item-title="title" item-value="value" label="触发范围" hide-details="auto" />
           </VCol>
           <VCol cols="12" sm="6" md="4">
-            <VSelect v-model="config.mode" :items="modeOptions" item-title="title" item-value="value" label="识别模式" density="comfortable" hide-details="auto" />
+            <VSelect v-model="config.mode" :items="modeOptions" item-title="title" item-value="value" label="识别模式" hide-details="auto" />
           </VCol>
           <VCol cols="6" sm="3" md="2">
-            <VSelect v-model="config.language" :items="languageOptions" item-title="title" item-value="value" label="语言" density="comfortable" hide-details="auto" />
+            <VSelect v-model="config.language" :items="languageOptions" item-title="title" item-value="value" label="语言" hide-details="auto" />
           </VCol>
           <VCol cols="6" sm="3" md="2">
-            <VTextField v-model.number="config.retry_count" type="number" min="0" max="5" step="1" label="每模型重试" density="comfortable" hide-details="auto" :error-messages="errors.retry_count" @update:model-value="errors.retry_count = ''" />
+            <VTextField v-model.number="config.retry_count" type="number" min="0" max="5" step="1" label="每模型重试" hide-details="auto" :error-messages="errors.retry_count" @update:model-value="errors.retry_count = ''" />
           </VCol>
         </VRow>
 
-        <VRow dense class="mt-2">
+        <VRow dense>
           <VCol cols="12">
-            <VTextarea v-model="config.scope_paths" label="媒体库 / 存储目录白名单（每行一个，留空则不限制）" placeholder="/share/CACHEDEV3_DATA/Movie&#10;/share/CACHEDEV3_DATA/Drama" rows="2" density="comfortable" hide-details="auto" persistent-placeholder />
+            <VTextarea v-model="config.scope_paths" label="媒体库 / 存储目录白名单（每行一个，留空则不限制）" placeholder="/share/CACHEDEV3_DATA/Movie&#10;/share/CACHEDEV3_DATA/Drama" rows="2" hide-details="auto" persistent-placeholder />
             <div class="text-caption text-medium-emphasis mt-1">填写后只处理这些目录下的文件，避免订阅下载目录触发模型。</div>
           </VCol>
         </VRow>
       </VCardText>
     </VCard>
 
-    <!-- 模型列表 -->
-    <div class="d-flex align-center ga-2 mb-3">
-      <VIcon icon="mdi-format-list-numbered" color="primary" size="18" />
-      <span class="text-subtitle-2 font-weight-medium">模型优先级</span>
-      <span class="text-caption text-medium-emphasis">从上到下依次尝试</span>
+    <!-- 模型优先级 -->
+    <div class="sec-head">
+      <VIcon icon="mdi-format-list-numbered" color="primary" size="20" />
+      <span class="sec-title">模型优先级</span>
+      <span class="sec-sub">从上到下依次尝试</span>
     </div>
 
     <VCard v-for="(model, index) in config.models" :key="model._uid" variant="outlined" class="mb-3" :class="{ 'opacity-60': !model.enabled }">
       <VCardText>
-        <div class="d-flex align-center flex-wrap ga-2 mb-3">
+        <div class="d-flex align-center flex-wrap ga-2 mb-4">
           <VChip size="small" color="primary" variant="tonal">#{{ index + 1 }}</VChip>
           <VSwitch :model-value="model.enabled" color="primary" label="启用" density="compact" hide-details="auto" :error-messages="modelErrors(model._uid).enabled" @update:model-value="value => onEnabledChange(model._uid, value)" />
           <VSwitch v-if="providerOption(model.provider).webSearch" v-model="model.web_search" color="secondary" label="联网搜索" density="compact" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'web_search')" />
@@ -450,22 +449,22 @@ onBeforeUnmount(() => {
 
         <VRow dense align="center">
           <VCol cols="12" md="3">
-            <VTextField v-model="model.name" label="备注名" placeholder="主模型" density="comfortable" hide-details="auto" />
+            <VTextField v-model="model.name" label="备注名" placeholder="主模型" hide-details="auto" />
           </VCol>
           <VCol cols="12" md="4">
-            <VSelect :model-value="model.provider" :items="providerOptions" item-title="title" item-value="value" label="提供商" density="comfortable" hide-details="auto" :disabled="!model.enabled" @update:model-value="value => onProviderChange(model._uid, value)" />
+            <VSelect :model-value="model.provider" :items="providerOptions" item-title="title" item-value="value" label="提供商" hide-details="auto" :disabled="!model.enabled" @update:model-value="value => onProviderChange(model._uid, value)" />
           </VCol>
           <VCol cols="12" md="3">
-            <VTextField v-model="model.model" label="模型 ID" placeholder="deepseek-flash" density="comfortable" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).model" @update:model-value="onFieldChange(model._uid, 'model')" />
+            <VTextField v-model="model.model" label="模型 ID" placeholder="deepseek-flash" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).model" @update:model-value="onFieldChange(model._uid, 'model')" />
           </VCol>
           <VCol cols="6" md="2">
-            <VTextField v-model.number="model.timeout_seconds" type="number" min="1" max="600" step="1" label="超时(秒)" density="comfortable" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).timeout_seconds" @update:model-value="onFieldChange(model._uid, 'timeout_seconds')" />
+            <VTextField v-model.number="model.timeout_seconds" type="number" min="1" max="600" step="1" label="超时(秒)" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).timeout_seconds" @update:model-value="onFieldChange(model._uid, 'timeout_seconds')" />
           </VCol>
         </VRow>
 
-        <VRow dense align="center" class="mt-2">
+        <VRow dense align="center">
           <VCol cols="12" md="10">
-            <VTextField v-model="model.api_key" type="password" autocomplete="new-password" label="API Key" density="comfortable" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'api_key')" />
+            <VTextField v-model="model.api_key" type="password" autocomplete="new-password" label="API Key" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'api_key')" />
           </VCol>
           <VCol cols="12" md="2">
             <VBtn :color="testButtonColor(model._uid)" variant="tonal" :loading="testStateOf(model._uid).phase === 'loading'" :disabled="!model.enabled || testStateOf(model._uid).phase === 'loading'" :title="testStateOf(model._uid).message || '测试连接'" block @click="testModel(index)">
@@ -473,7 +472,7 @@ onBeforeUnmount(() => {
             </VBtn>
           </VCol>
           <VCol v-if="model.provider === 'custom'" cols="12">
-            <VTextField v-model="model.base_url" label="自定义 Base URL" placeholder="https://api.example.com/v1" density="comfortable" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).base_url" @update:model-value="onFieldChange(model._uid, 'base_url')" />
+            <VTextField v-model="model.base_url" label="自定义 Base URL" placeholder="https://api.example.com/v1" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).base_url" @update:model-value="onFieldChange(model._uid, 'base_url')" />
           </VCol>
         </VRow>
       </VCardText>
@@ -482,7 +481,7 @@ onBeforeUnmount(() => {
     <VBtn variant="tonal" color="primary" prepend-icon="mdi-plus" block @click="addModel">新增模型</VBtn>
 
     <!-- 底部操作 -->
-    <div class="d-flex justify-end ga-2 mt-5">
+    <div class="d-flex justify-end ga-2 mt-6">
       <VBtn variant="text" @click="emit('close')">关闭</VBtn>
       <VBtn color="primary" variant="flat" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
     </div>
