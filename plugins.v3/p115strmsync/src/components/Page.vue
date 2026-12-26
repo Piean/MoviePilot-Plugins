@@ -189,24 +189,23 @@ async function showDiff(item) {
 </script>
 
 <template>
-  <div class="p115-page pa-3">
+  <div class="p115-page">
     <style scoped>
-      .p115-page :deep(.np-nowrap),
-      .p115-page .np-nowrap { white-space: nowrap !important; }
-      .p115-page :deep(.v-card-text) { padding: 8px 12px !important; }
+      .p115-page { padding: 20px 24px; }
+      .p115-page :deep(.v-card-text) { padding: 14px 16px; }
     </style>
 
-    <div class="d-flex align-center ga-2 mb-3">
-      <div class="d-flex align-center ga-2">
-        <div class="text-subtitle-1 font-weight-medium np-nowrap">115 STRM 同步助手</div>
-        <VChip size="x-small" variant="tonal" color="primary" label class="np-nowrap">v3.0.0</VChip>
+    <div class="d-flex align-center ga-3 mb-4">
+      <div>
+        <div class="d-flex align-center ga-2">
+          <span class="text-h6">115 STRM 同步助手</span>
+          <VChip size="small" variant="tonal" color="primary">v3.0.0</VChip>
+        </div>
+        <div class="text-caption text-medium-emphasis mt-1">115 源生成 STRM；本地源上传后变 STRM。仅同步 115，不含媒体服务器。</div>
       </div>
-      <span class="text-caption text-medium-emphasis np-nowrap">115 源生成 STRM；本地源上传后变 STRM</span>
       <VSpacer />
-      <VBtn size="small" color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="!overview?.enabled" @click="runAll">
-        同步全部
-      </VBtn>
-      <VBtn size="small" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</VBtn>
+      <VBtn color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="!overview?.enabled" @click="runAll">同步全部</VBtn>
+      <VBtn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</VBtn>
     </div>
 
     <VAlert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</VAlert>
@@ -220,31 +219,31 @@ async function showDiff(item) {
       {{ overview.storage.message }}
     </VAlert>
 
-    <VRow class="mb-2">
+    <VRow class="mb-4">
       <VCol cols="12" sm="6" md="3">
-        <VCard :color="overview?.enabled ? 'success' : undefined" variant="tonal" class="pa-3">
-          <div class="text-caption">插件状态</div>
-          <div class="text-h6">{{ overview?.enabled ? '已启用' : '未启用' }}</div>
+        <VCard :color="overview?.enabled ? 'success' : undefined" variant="tonal" class="pa-4">
+          <div class="text-caption text-medium-emphasis">插件状态</div>
+          <div class="text-h5 mt-1">{{ overview?.enabled ? '已启用' : '未启用' }}</div>
         </VCard>
       </VCol>
       <VCol cols="12" sm="6" md="3">
-        <VCard :color="overview?.storage?.available ? 'success' : 'warning'" variant="tonal" class="pa-3">
-          <div class="text-caption">115 存储（MP 内置 u115）</div>
-          <div class="text-h6">{{ overview?.storage?.available ? (overview.storage.name || overview.storage.resolved_id) : '未连接' }}</div>
+        <VCard :color="overview?.storage?.available ? 'success' : 'warning'" variant="tonal" class="pa-4">
+          <div class="text-caption text-medium-emphasis">115 存储</div>
+          <div class="text-h5 mt-1">{{ overview?.storage?.available ? (overview.storage.name || overview.storage.resolved_id) : '未连接' }}</div>
           <div class="text-caption">{{ overview?.storage?.type || '' }}</div>
         </VCard>
       </VCol>
       <VCol cols="12" sm="6" md="3">
-        <VCard variant="tonal" class="pa-3">
-          <div class="text-caption">启用实例</div>
-          <div class="text-h6">{{ enabledCount() }}</div>
+        <VCard variant="tonal" class="pa-4">
+          <div class="text-caption text-medium-emphasis">启用实例</div>
+          <div class="text-h5 mt-1">{{ enabledCount() }}</div>
           <div class="text-caption">自适应扫描</div>
         </VCard>
       </VCol>
       <VCol cols="12" sm="6" md="3">
-        <VCard variant="tonal" class="pa-3">
-          <div class="text-caption">下次自动扫描</div>
-          <div class="text-subtitle-1 font-weight-medium">{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</div>
+        <VCard variant="tonal" class="pa-4">
+          <div class="text-caption text-medium-emphasis">下次自动扫描</div>
+          <div class="text-subtitle-1 font-weight-medium mt-1">{{ nextScheduledTime() ? formatTimestamp(nextScheduledTime()) : '—' }}</div>
           <div class="text-caption">5 / 10 / 15 / 30 分钟</div>
         </VCard>
       </VCol>
@@ -254,11 +253,11 @@ async function showDiff(item) {
       <strong>115 签到不可用：</strong>{{ overview.capabilities.checkin_reason }}
     </VAlert>
 
-    <div class="text-subtitle-1 font-weight-medium mt-4 mb-2">同步实例</div>
+    <div class="text-subtitle-1 font-weight-medium mt-4 mb-3">同步实例</div>
     <div v-if="!overview?.instances?.length" class="text-body-2 text-medium-emphasis mb-4">暂无同步实例，请先到配置页添加。</div>
     <VCard v-for="item in overview?.instances || []" :key="item.id" variant="outlined" class="mb-3">
       <VCardText>
-        <div class="d-flex align-center flex-wrap ga-2">
+        <div class="d-flex align-center flex-wrap ga-2 mb-3">
           <div class="text-subtitle-1 font-weight-medium">{{ item.name }}</div>
           <VChip size="small" :color="item.enabled ? 'success' : 'grey'">{{ item.enabled ? '启用' : '禁用' }}</VChip>
           <VChip size="small" variant="tonal">{{ directionLabel(item.direction) }}</VChip>
@@ -268,7 +267,7 @@ async function showDiff(item) {
           <VBtn size="small" variant="tonal" @click="showDiff(item)">目录对比</VBtn>
           <VBtn v-if="item.direction === 'cloud_to_local'" size="small" variant="text" @click="resetCursor(item)">重置游标</VBtn>
         </div>
-        <VRow class="mt-2" density="compact">
+        <VRow dense>
           <VCol cols="12" md="3">
             <div class="text-caption text-medium-emphasis">来源</div>
             <div class="text-body-2 text-break">{{ item.source_path || '—' }}</div>
@@ -278,7 +277,7 @@ async function showDiff(item) {
             <div class="text-body-2 text-break">{{ item.target_path || '—' }}</div>
           </VCol>
           <VCol cols="12" md="6">
-            <VRow density="compact">
+            <VRow dense>
               <VCol v-if="item.direction === 'cloud_to_local'" cols="6" md="4">
                 <div class="text-caption text-medium-emphasis">更新时间游标</div>
                 <div class="text-body-2">{{ formatTimestamp(item.cursor) }}</div>
@@ -303,15 +302,15 @@ async function showDiff(item) {
       </VCardText>
     </VCard>
 
-    <div class="text-subtitle-1 font-weight-medium mt-5 mb-2">最近运行</div>
+    <div class="text-subtitle-1 font-weight-medium mt-5 mb-3">最近运行</div>
     <VCard variant="outlined">
       <div style="overflow-x: auto">
-        <VTable density="compact" class="text-body-2">
+        <VTable density="comfortable" class="text-body-2">
           <thead>
             <tr>
-              <th>完成时间</th>
+              <th class="text-no-wrap">完成时间</th>
               <th>实例</th>
-              <th>触发</th>
+              <th class="text-no-wrap">触发</th>
               <th>结果</th>
               <th>扫描</th>
               <th>STRM</th>
@@ -319,7 +318,7 @@ async function showDiff(item) {
               <th>上传</th>
               <th>失败</th>
               <th>跳过</th>
-              <th>耗时</th>
+              <th class="text-no-wrap">耗时</th>
             </tr>
           </thead>
           <tbody>
@@ -329,7 +328,7 @@ async function showDiff(item) {
             <tr v-for="(run, index) in overview?.runs || []" :key="`${run.started_at}-${index}`">
               <td class="text-no-wrap">{{ formatTime(run.finished_at) }}</td>
               <td>{{ run.instance_name || run.instance_id }}</td>
-              <td>{{ triggerLabel(run.trigger) }}</td>
+              <td class="text-no-wrap">{{ triggerLabel(run.trigger) }}</td>
               <td>
                 <VChip size="small" :color="run.success ? 'success' : 'error'">{{ run.success ? '成功' : '失败' }}</VChip>
                 <div v-if="run.error || run.failures?.length" class="text-caption text-error" style="max-width: 320px; white-space: pre-wrap">
@@ -357,7 +356,7 @@ async function showDiff(item) {
           <div v-if="diffDialog.loading" class="text-medium-emphasis py-4">正在对比…</div>
           <VAlert v-else-if="diffDialog.error" type="error" variant="tonal">{{ diffDialog.error }}</VAlert>
           <div v-else-if="!diffDialog.source_only.length && !diffDialog.target_only.length" class="text-success">无差异</div>
-          <VRow v-else density="compact">
+          <VRow v-else dense>
             <VCol cols="12" md="6">
               <div class="text-caption text-medium-emphasis mb-1">仅来源有</div>
               <div v-if="!diffDialog.source_only.length" class="text-body-2 text-medium-emphasis">—</div>

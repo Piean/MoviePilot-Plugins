@@ -368,238 +368,123 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="ar-root">
+  <div class="ar-config">
     <style scoped>
-      .ar-root :deep(.np-nowrap),
-      .ar-root .np-nowrap { white-space: nowrap !important; }
-      .ar-root :deep(.v-label),
-      .ar-root :deep(.v-field__input),
-      .ar-root :deep(.v-select__selection-text) { white-space: nowrap !important; }
-      .ar-root :deep(.v-card-text) { padding: 10px 12px !important; }
-      .ar-root :deep(.v-row + .v-row) { margin-top: 6px !important; }
-      .ar-root :deep(.v-row > .v-col) { padding-top: 2px !important; padding-bottom: 2px !important; }
-      .ar-root :deep(.v-switch .v-label) { font-size: 0.875rem !important; }
+      .ar-config { padding: 20px 24px; }
+      .ar-config .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+      .ar-config .card-head .head-title { font-size: 0.95rem; font-weight: 600; white-space: nowrap; }
+      .ar-config .card-head .head-sub { font-size: 0.78rem; color: rgba(var(--v-theme-on-surface), 0.55); white-space: nowrap; }
+      .ar-config :deep(.v-card) { border-radius: 8px; }
+      .ar-config :deep(.v-card-text) { padding: 14px 16px; }
+      .ar-config :deep(.v-field) { min-width: 0; }
+      .ar-config :deep(.v-select .v-field) { min-width: 0; }
     </style>
 
-    <div class="d-flex align-center ga-2 mb-3">
-      <VIcon icon="mdi-brain" color="primary" size="20" />
-      <span class="text-subtitle-1 font-weight-medium np-nowrap">AI 智能识别</span>
-      <VSpacer />
-      <VSwitch v-model="config.enabled" color="primary" label="启用插件" density="compact" hide-details="auto" />
+    <!-- 头部 -->
+    <div class="mb-4">
+      <div class="d-flex align-center ga-3">
+        <VIcon icon="mdi-brain" color="primary" size="24" />
+        <span class="text-h6">AI 智能识别</span>
+        <VChip size="small" variant="tonal" color="primary">v3.0.0</VChip>
+      </div>
+      <div class="text-body-2 text-medium-emphasis mt-1">
+        按启用顺序依次尝试模型，双源（豆瓣 / TMDB）交叉校验一致后，用精确 ID 交给 MoviePilot 完成识别。
+      </div>
     </div>
 
-    <VCard variant="outlined" class="mb-3">
+    <!-- 启用与识别范围 -->
+    <VCard variant="outlined" class="mb-4">
       <VCardText>
-        <div class="d-flex align-center ga-2 mb-2">
-          <VIcon icon="mdi-tune" color="primary" size="18" />
-          <span class="text-subtitle-2 font-weight-medium np-nowrap">识别范围与模式</span>
+        <div class="card-head">
+          <VIcon icon="mdi-tune-variant" color="primary" size="18" />
+          <span class="head-title">识别范围与模式</span>
         </div>
-        <VRow density="compact" align="center">
-          <VCol cols="12" md="5">
-            <VSelect
-              v-model="config.trigger_scope"
-              :items="triggerOptions"
-              item-title="title"
-              item-value="value"
-              label="触发范围"
-              density="compact"
-              hide-details="auto"
-            />
+
+        <div class="d-flex align-center mb-3">
+          <VSwitch v-model="config.enabled" color="primary" label="启用插件" density="comfortable" hide-details="auto" />
+          <span class="text-caption text-medium-emphasis ms-3">关闭后不参与任何识别，直接交回 MP。</span>
+        </div>
+
+        <VRow align="center" dense>
+          <VCol cols="12" sm="6" md="4">
+            <VSelect v-model="config.trigger_scope" :items="triggerOptions" item-title="title" item-value="value" label="触发范围" density="comfortable" hide-details="auto" />
           </VCol>
-          <VCol cols="12" md="4">
-            <VSelect
-              v-model="config.mode"
-              :items="modeOptions"
-              item-title="title"
-              item-value="value"
-              label="识别模式"
-              density="compact"
-              hide-details="auto"
-            />
+          <VCol cols="12" sm="6" md="4">
+            <VSelect v-model="config.mode" :items="modeOptions" item-title="title" item-value="value" label="识别模式" density="comfortable" hide-details="auto" />
           </VCol>
-          <VCol cols="6" md="1">
-            <VSelect
-              v-model="config.language"
-              :items="languageOptions"
-              item-title="title"
-              item-value="value"
-              label="语言"
-              density="compact"
-              hide-details="auto"
-            />
+          <VCol cols="6" sm="3" md="2">
+            <VSelect v-model="config.language" :items="languageOptions" item-title="title" item-value="value" label="语言" density="comfortable" hide-details="auto" />
           </VCol>
-          <VCol cols="6" md="2">
-            <VTextField
-              v-model.number="config.retry_count"
-              type="number"
-              min="0"
-              max="5"
-              step="1"
-              label="每模型重试"
-              density="compact"
-              hide-details="auto"
-              :error-messages="errors.retry_count"
-              @update:model-value="errors.retry_count = ''"
-            />
-          </VCol>
-          <VCol cols="12">
-            <VTextarea
-              v-model="config.scope_paths"
-              label="媒体库 / 存储目录白名单（每行一个，留空则不限制）"
-              placeholder="/share/CACHEDEV3_DATA/Movie&#10;/share/CACHEDEV3_DATA/Drama"
-              rows="2"
-              density="compact"
-              hide-details="auto"
-              persistent-placeholder
-            />
+          <VCol cols="6" sm="3" md="2">
+            <VTextField v-model.number="config.retry_count" type="number" min="0" max="5" step="1" label="每模型重试" density="comfortable" hide-details="auto" :error-messages="errors.retry_count" @update:model-value="errors.retry_count = ''" />
           </VCol>
         </VRow>
-        <div class="text-caption text-medium-emphasis np-nowrap mt-2">
-          默认仅手动识别 / 手动整理触发；填写目录后可限定只处理媒体库内文件，订阅下载自动化不消耗模型。
-        </div>
+
+        <VRow dense class="mt-2">
+          <VCol cols="12">
+            <VTextarea v-model="config.scope_paths" label="媒体库 / 存储目录白名单（每行一个，留空则不限制）" placeholder="/share/CACHEDEV3_DATA/Movie&#10;/share/CACHEDEV3_DATA/Drama" rows="2" density="comfortable" hide-details="auto" persistent-placeholder />
+            <div class="text-caption text-medium-emphasis mt-1">填写后只处理这些目录下的文件，避免订阅下载目录触发模型。</div>
+          </VCol>
+        </VRow>
       </VCardText>
     </VCard>
 
-    <div class="d-flex align-center ga-2 mb-2">
+    <!-- 模型列表 -->
+    <div class="d-flex align-center ga-2 mb-3">
       <VIcon icon="mdi-format-list-numbered" color="primary" size="18" />
-      <span class="text-subtitle-2 font-weight-medium np-nowrap">模型优先级</span>
-      <span class="text-caption text-medium-emphasis np-nowrap">从上到下依次尝试</span>
-      <VSpacer />
-      <VBtn size="small" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addModel">
-        新增模型
-      </VBtn>
+      <span class="text-subtitle-2 font-weight-medium">模型优先级</span>
+      <span class="text-caption text-medium-emphasis">从上到下依次尝试</span>
     </div>
 
-    <VCard
-      v-for="(model, index) in config.models"
-      :key="model._uid"
-      variant="outlined"
-      class="mb-2"
-      :class="{ 'opacity-60': !model.enabled }"
-    >
+    <VCard v-for="(model, index) in config.models" :key="model._uid" variant="outlined" class="mb-3" :class="{ 'opacity-60': !model.enabled }">
       <VCardText>
-        <div class="d-flex align-center ga-2 mb-2">
-          <VChip size="small" color="primary" variant="tonal" label class="np-nowrap">#{{ index + 1 }}</VChip>
-          <VSwitch
-            :model-value="model.enabled"
-            color="primary"
-            label="启用"
-            density="compact"
-            hide-details="auto"
-            :error-messages="modelErrors(model._uid).enabled"
-            @update:model-value="value => onEnabledChange(model._uid, value)"
-          />
-          <VSwitch
-            v-if="providerOption(model.provider).webSearch"
-            v-model="model.web_search"
-            color="secondary"
-            label="联网搜索"
-            density="compact"
-            hide-details="auto"
-            :disabled="!model.enabled"
-            @update:model-value="onFieldChange(model._uid, 'web_search')"
-          />
+        <div class="d-flex align-center flex-wrap ga-2 mb-3">
+          <VChip size="small" color="primary" variant="tonal">#{{ index + 1 }}</VChip>
+          <VSwitch :model-value="model.enabled" color="primary" label="启用" density="compact" hide-details="auto" :error-messages="modelErrors(model._uid).enabled" @update:model-value="value => onEnabledChange(model._uid, value)" />
+          <VSwitch v-if="providerOption(model.provider).webSearch" v-model="model.web_search" color="secondary" label="联网搜索" density="compact" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'web_search')" />
           <VSpacer />
-          <VBtn icon="mdi-arrow-up" size="x-small" variant="text" :disabled="index === 0" title="上移" @click="moveModel(index, -1)" />
-          <VBtn icon="mdi-arrow-down" size="x-small" variant="text" :disabled="index === config.models.length - 1" title="下移" @click="moveModel(index, 1)" />
-          <VBtn icon="mdi-delete-outline" size="x-small" variant="text" color="error" :disabled="config.models.length <= 1" title="删除" @click="removeModel(index)" />
+          <VBtn icon="mdi-arrow-up" size="small" variant="text" :disabled="index === 0" title="上移" @click="moveModel(index, -1)" />
+          <VBtn icon="mdi-arrow-down" size="small" variant="text" :disabled="index === config.models.length - 1" title="下移" @click="moveModel(index, 1)" />
+          <VBtn icon="mdi-delete-outline" size="small" variant="text" color="error" :disabled="config.models.length <= 1" title="删除" @click="removeModel(index)" />
         </div>
 
-        <VRow density="compact" align="center">
+        <VRow dense align="center">
           <VCol cols="12" md="3">
-            <VTextField
-              v-model="model.name"
-              label="备注名"
-              placeholder="主模型"
-              density="compact"
-              hide-details="auto"
-            />
+            <VTextField v-model="model.name" label="备注名" placeholder="主模型" density="comfortable" hide-details="auto" />
           </VCol>
           <VCol cols="12" md="4">
-            <VSelect
-              :model-value="model.provider"
-              :items="providerOptions"
-              item-title="title"
-              item-value="value"
-              label="提供商"
-              density="compact"
-              hide-details="auto"
-              :disabled="!model.enabled"
-              @update:model-value="value => onProviderChange(model._uid, value)"
-            />
+            <VSelect :model-value="model.provider" :items="providerOptions" item-title="title" item-value="value" label="提供商" density="comfortable" hide-details="auto" :disabled="!model.enabled" @update:model-value="value => onProviderChange(model._uid, value)" />
           </VCol>
           <VCol cols="12" md="3">
-            <VTextField
-              v-model="model.model"
-              label="模型 ID"
-              placeholder="deepseek-flash"
-              density="compact"
-              hide-details="auto"
-              :disabled="!model.enabled"
-              :error-messages="modelErrors(model._uid).model"
-              @update:model-value="onFieldChange(model._uid, 'model')"
-            />
+            <VTextField v-model="model.model" label="模型 ID" placeholder="deepseek-flash" density="comfortable" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).model" @update:model-value="onFieldChange(model._uid, 'model')" />
           </VCol>
-          <VCol cols="6" md="1">
-            <VTextField
-              v-model.number="model.timeout_seconds"
-              type="number"
-              min="1"
-              max="600"
-              step="1"
-              label="超时(s)"
-              density="compact"
-              hide-details="auto"
-              :disabled="!model.enabled"
-              :error-messages="modelErrors(model._uid).timeout_seconds"
-              @update:model-value="onFieldChange(model._uid, 'timeout_seconds')"
-            />
+          <VCol cols="6" md="2">
+            <VTextField v-model.number="model.timeout_seconds" type="number" min="1" max="600" step="1" label="超时(秒)" density="comfortable" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).timeout_seconds" @update:model-value="onFieldChange(model._uid, 'timeout_seconds')" />
           </VCol>
-          <VCol cols="6" md="1">
-            <VBtn
-              :color="testButtonColor(model._uid)"
-              variant="tonal"
-              size="small"
-              :loading="testStateOf(model._uid).phase === 'loading'"
-              :disabled="!model.enabled || testStateOf(model._uid).phase === 'loading'"
-              :title="testStateOf(model._uid).message || '测试连接'"
-              block
-              @click="testModel(index)"
-            >
+        </VRow>
+
+        <VRow dense align="center" class="mt-2">
+          <VCol cols="12" md="10">
+            <VTextField v-model="model.api_key" type="password" autocomplete="new-password" label="API Key" density="comfortable" hide-details="auto" :disabled="!model.enabled" @update:model-value="onFieldChange(model._uid, 'api_key')" />
+          </VCol>
+          <VCol cols="12" md="2">
+            <VBtn :color="testButtonColor(model._uid)" variant="tonal" :loading="testStateOf(model._uid).phase === 'loading'" :disabled="!model.enabled || testStateOf(model._uid).phase === 'loading'" :title="testStateOf(model._uid).message || '测试连接'" block @click="testModel(index)">
               {{ testButtonText(model._uid) }}
             </VBtn>
           </VCol>
-          <VCol cols="12" md="7">
-            <VTextField
-              v-model="model.api_key"
-              type="password"
-              autocomplete="new-password"
-              label="API Key"
-              density="compact"
-              hide-details="auto"
-              :disabled="!model.enabled"
-              @update:model-value="onFieldChange(model._uid, 'api_key')"
-            />
-          </VCol>
-          <VCol v-if="model.provider === 'custom'" cols="12" md="5">
-            <VTextField
-              v-model="model.base_url"
-              label="自定义 Base URL"
-              placeholder="https://api.example.com/v1"
-              density="compact"
-              hide-details="auto"
-              :disabled="!model.enabled"
-              :error-messages="modelErrors(model._uid).base_url"
-              @update:model-value="onFieldChange(model._uid, 'base_url')"
-            />
+          <VCol v-if="model.provider === 'custom'" cols="12">
+            <VTextField v-model="model.base_url" label="自定义 Base URL" placeholder="https://api.example.com/v1" density="comfortable" hide-details="auto" :disabled="!model.enabled" :error-messages="modelErrors(model._uid).base_url" @update:model-value="onFieldChange(model._uid, 'base_url')" />
           </VCol>
         </VRow>
       </VCardText>
     </VCard>
 
-    <div class="d-flex justify-end ga-2 mt-4">
-      <VBtn variant="text" size="small" @click="emit('close')">关闭</VBtn>
-      <VBtn color="primary" variant="flat" size="small" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
+    <VBtn variant="tonal" color="primary" prepend-icon="mdi-plus" block @click="addModel">新增模型</VBtn>
+
+    <!-- 底部操作 -->
+    <div class="d-flex justify-end ga-2 mt-5">
+      <VBtn variant="text" @click="emit('close')">关闭</VBtn>
+      <VBtn color="primary" variant="flat" prepend-icon="mdi-content-save" @click="save">保存</VBtn>
     </div>
   </div>
 </template>

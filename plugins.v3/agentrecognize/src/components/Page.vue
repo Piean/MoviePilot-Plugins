@@ -60,59 +60,58 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="ar-page pa-3">
+  <div class="ar-page">
     <style scoped>
-      .ar-page :deep(.np-nowrap),
-      .ar-page .np-nowrap { white-space: nowrap !important; }
-      .ar-page :deep(.v-card-text) { padding: 8px 12px !important; }
+      .ar-page { padding: 20px 24px; }
+      .ar-page :deep(.v-card-text) { padding: 14px 16px; }
     </style>
 
-    <div class="d-flex align-center ga-2 mb-3">
+    <div class="d-flex align-center ga-3 mb-4">
       <div>
-        <div class="text-h6">最近识别记录</div>
-        <div class="text-caption text-medium-emphasis np-nowrap">
+        <div class="d-flex align-center ga-2">
+          <span class="text-h6">最近识别记录</span>
+        </div>
+        <div class="text-caption text-medium-emphasis mt-1">
           仅保留最近 {{ total || 50 }} 条识别摘要；不记录密钥或完整提示词。
         </div>
       </div>
       <VSpacer />
-      <VBtn color="primary" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">
-        刷新
-      </VBtn>
+      <VBtn color="primary" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</VBtn>
     </div>
 
     <VAlert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</VAlert>
 
-    <VRow density="compact" class="mb-2">
+    <VRow class="mb-4">
       <VCol cols="4">
-        <VCard variant="tonal" class="pa-2">
-          <div class="text-caption text-medium-emphasis np-nowrap">识别记录</div>
-          <div class="text-h6 np-nowrap">{{ stats.attempts }}</div>
+        <VCard variant="tonal" class="pa-3">
+          <div class="text-caption text-medium-emphasis">识别记录</div>
+          <div class="text-h5 mt-1">{{ stats.attempts }}</div>
         </VCard>
       </VCol>
       <VCol cols="4">
-        <VCard variant="tonal" color="success" class="pa-2">
-          <div class="text-caption np-nowrap">成功</div>
-          <div class="text-h6 np-nowrap">{{ stats.success }}</div>
+        <VCard variant="tonal" color="success" class="pa-3">
+          <div class="text-caption">成功</div>
+          <div class="text-h5 mt-1">{{ stats.success }}</div>
         </VCard>
       </VCol>
       <VCol cols="4">
-        <VCard variant="tonal" color="error" class="pa-2">
-          <div class="text-caption np-nowrap">失败</div>
-          <div class="text-h6 np-nowrap">{{ failedCount() }}</div>
+        <VCard variant="tonal" color="error" class="pa-3">
+          <div class="text-caption">失败</div>
+          <div class="text-h5 mt-1">{{ failedCount() }}</div>
         </VCard>
       </VCol>
     </VRow>
 
     <VCard variant="outlined">
       <div style="overflow-x: auto">
-        <VTable density="compact" class="text-body-2">
+        <VTable density="comfortable" class="text-body-2">
           <thead>
             <tr>
-              <th>时间</th>
+              <th class="text-no-wrap">时间</th>
               <th>媒体</th>
               <th>豆瓣 / TMDB</th>
-              <th>结果</th>
-              <th>耗时</th>
+              <th class="text-no-wrap">结果</th>
+              <th class="text-no-wrap">耗时</th>
             </tr>
           </thead>
           <tbody>
@@ -128,12 +127,8 @@ onMounted(load)
                 <div class="text-caption text-medium-emphasis">{{ item.source || '' }}</div>
               </td>
               <td>
-                <div class="text-no-wrap">
-                  <span class="text-medium-emphasis">豆瓣：</span>{{ candidateLabel(item.douban) }}
-                </div>
-                <div class="text-no-wrap">
-                  <span class="text-medium-emphasis">TMDB：</span>{{ candidateLabel(item.tmdb) }}
-                </div>
+                <div><span class="text-medium-emphasis">豆瓣：</span>{{ candidateLabel(item.douban) }}</div>
+                <div><span class="text-medium-emphasis">TMDB：</span>{{ candidateLabel(item.tmdb) }}</div>
               </td>
               <td>
                 <VChip size="small" :color="item.status === 'success' ? 'success' : 'error'">
