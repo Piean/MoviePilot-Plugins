@@ -74,6 +74,19 @@ function formatMinuteTimestamp(seconds) {
   return date.toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
+function formatDuration(ms) {
+  const value = Math.max(0, Math.round(Number(ms || 0)))
+  const minutes = Math.floor(value / 60000)
+  const seconds = Math.floor((value % 60000) / 1000)
+  const millis = value % 1000
+  if (!minutes && !seconds) return `${millis} 毫秒`
+  const parts = []
+  if (minutes) parts.push(`${minutes} 分`)
+  if (seconds) parts.push(`${seconds} 秒`)
+  if (millis) parts.push(`${millis} 毫秒`)
+  return parts.join(' ') || '0 毫秒'
+}
+
 function formatBytes(value) {
   const n = Number(value || 0)
   if (!Number.isFinite(n) || n <= 0) return '—'
@@ -376,7 +389,7 @@ async function showDiff(item) {
                   <div class="text-caption text-medium-emphasis">来源</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.source_path || '—' }}</div>
                 </VCol>
-                <VCol cols="12" md="4">
+                <VCol cols="12" md="3">
                   <div class="text-caption text-medium-emphasis">目标</div>
                   <div class="text-body-2 text-break">{{ selectedInstance.target_path || '—' }}</div>
                 </VCol>
@@ -390,9 +403,9 @@ async function showDiff(item) {
                     <div class="text-body-2">本地实时监听</div>
                   </template>
                 </VCol>
-                <VCol cols="12" md="4" class="text-right">
+                <VCol cols="12" md="5" class="text-right">
                   <div class="text-caption text-medium-emphasis">24H 同步统计</div>
-                  <div class="text-body-2 d-flex flex-wrap justify-end" style="gap: 2px 10px">
+                  <div class="text-body-2 d-flex flex-nowrap justify-end text-no-wrap" style="gap: 8px; white-space: nowrap">
                     <span v-for="stat in selectedStatItems" :key="stat.label" class="text-no-wrap">{{ stat.label }} {{ stat.value }}</span>
                   </div>
                 </VCol>
@@ -462,7 +475,7 @@ async function showDiff(item) {
                   <td>{{ run.skipped || 0 }}</td>
                   <td>{{ run.failed || 0 }}</td>
                 </template>
-                <td class="text-no-wrap">{{ run.duration_ms }} ms</td>
+                <td class="text-no-wrap">{{ formatDuration(run.duration_ms) }}</td>
               </tr>
             </tbody>
           </VTable>

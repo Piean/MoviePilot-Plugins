@@ -209,3 +209,9 @@
 - 结论：115 OpenAPI `/open/ufile/downurl` 返回的 CDN 签名与请求时的 User-Agent 绑定。旧插件 `P115StrmHelper` 也是按 `request.headers["User-Agent"]` 请求 downurl，并按 `(pickcode, UA)` 缓存。
 - 修复：`MPStorageAdapter.get_stream_url_by_pickcode(storage_id, pickcode, user_agent)` 在传入客户端 UA 时，通过内置 `U115Pan` 调 `/open/ufile/downurl`，复制会话头保留 OAuth `Authorization` 并只替换 `User-Agent`；`api_redirect_url` 注入 FastAPI `Request`，按 `(storage_id, pickcode, UA)` 做内存缓存（TTL 由直链 `t` 参数减 5 分钟，60~900 秒），减少 downurl 1 QPS 限制与风控风险。
 - 兼容性：STRM 内容不变，旧 STRM 文件在升级后即可正常播放，无需重新同步。
+
+
+## v3.2.10
+
+- 实例信息行统计列从 md4 扩到 md5（目标列 md4→md3），统计容器强制 `flex-nowrap` + `white-space: nowrap`，避免 5 项统计在 1040px 弹窗内换行。
+- `formatDuration(ms)` 人性化耗时：不足 1 秒显示 `x 毫秒`；不足 1 分钟显示 `x 秒 [x 毫秒]`；更长时间显示 `x 分 [x 秒] [x 毫秒]`，值为 0 的组成部分省略。
