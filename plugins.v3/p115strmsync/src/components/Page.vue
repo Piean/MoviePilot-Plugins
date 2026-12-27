@@ -332,7 +332,7 @@ async function showDiff(item) {
       </VCol>
     </VRow>
 
-    <VCard variant="outlined" class="mb-4">
+    <VCard variant="outlined" class="mx-n3 mb-4">
       <VCardText>
         <div class="d-flex align-center mb-2">
           <VIcon icon="mdi-swap-horizontal" color="primary" size="20" class="me-2" />
@@ -403,7 +403,7 @@ async function showDiff(item) {
       </VCardText>
     </VCard>
 
-    <VCard variant="outlined">
+    <VCard variant="outlined" class="mx-n3">
       <VCardText>
         <div class="d-flex align-center mb-4">
           <VIcon icon="mdi-history" color="primary" size="20" class="me-2" />

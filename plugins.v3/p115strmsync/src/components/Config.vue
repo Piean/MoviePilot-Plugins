@@ -450,24 +450,22 @@ function save() {
               <VCol cols="12" md="3">
                 <VTextField v-model="item.name" label="实例名称" hide-details="auto" />
               </VCol>
-              <VCol cols="12" md="4">
+              <VCol cols="12" md="5">
                 <VSelect v-model="item.direction" :items="directionOptions" item-title="title" item-value="value" label="同步方向" hide-details="auto" @update:model-value="onDirectionChange(item)" />
               </VCol>
-              <VCol cols="12" md="2">
-                <VBtn
-                  :icon="item.enabled ? 'mdi-checkbox-marked-outline' : 'mdi-checkbox-blank-outline'"
-                  size="small"
-                  variant="text"
-                  :color="item.enabled ? 'success' : 'medium-emphasis'"
-                  :title="item.enabled ? '已启用，点击停用' : '未启用，点击启用'"
-                  @click="item.enabled = !item.enabled; clearError(item.id)"
-                />
-              </VCol>
-              <VCol cols="12" md="3">
+              <VCol cols="12" md="4">
                 <div class="d-flex justify-end align-center ga-1">
                   <VBtn icon="mdi-arrow-up" size="small" variant="text" :disabled="index === 0" title="上移" @click="moveInstance(index, -1)" />
                   <VBtn icon="mdi-arrow-down" size="small" variant="text" :disabled="index === config.instances.length - 1" title="下移" @click="moveInstance(index, 1)" />
                   <VBtn icon="mdi-delete-outline" size="small" variant="text" color="error" title="删除" @click="removeInstance(index)" />
+                  <VBtn
+                    :icon="item.enabled ? 'mdi-checkbox-marked-outline' : 'mdi-checkbox-blank-outline'"
+                    size="small"
+                    variant="text"
+                    :color="item.enabled ? 'success' : 'medium-emphasis'"
+                    :title="item.enabled ? '已启用，点击停用' : '未启用，点击启用'"
+                    @click="item.enabled = !item.enabled; clearError(item.id)"
+                  />
                 </div>
               </VCol>
             </VRow>
