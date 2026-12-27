@@ -123,7 +123,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "3.2.8"
+    assert cls.plugin_version == package["version"] == "3.2.9"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -167,7 +167,7 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "3.2.8"
+    assert module.P115StrmSync.plugin_version == "3.2.9"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/clear_snapshot", "/reset_cursor", "/redirect_url"} <= paths
@@ -536,3 +536,107 @@ def test_cloud_children_at_root_does_not_use_get_info():
     items = adapter.list_cloud_children("u115", "/")
     assert calls == {"path": "/", "fileid": None, "recursion": False}
     assert [item.name for item in items] == ["Media"]
+
+
+def test_redirect_url_binds_client_user_agent_and_caches():
+    # 提供最小 FastAPI responses stub
+    fastapi = types.ModuleType("fastapi")
+    fastapi.__path__ = []
+    responses = types.ModuleType("fastapi.responses")
+
+    class Response:
+        def __init__(self, status_code=200, content=""):
+            self.status_code = status_code
+            self.content = content
+            self.headers = {}
+
+    class RedirectResponse(Response):
+        def __init__(self, url="", status_code=302):
+            super().__init__(status_code=status_code)
+            self.url = url
+
+    responses.Response = Response
+    responses.RedirectResponse = RedirectResponse
+    fastapi.responses = responses
+    sys.modules["fastapi"] = fastapi
+    sys.modules["fastapi.responses"] = responses
+    try:
+        module, plugin, _ = make_plugin({"enabled": False, "storage_id": "u115"})
+        seen = []
+
+        class FakeAdapter:
+            def resolve_storage_id(self):
+                return "u115"
+
+            def get_stream_url_by_pickcode(self, storage_id, pickcode, user_agent=""):
+                seen.append((storage_id, pickcode, user_agent))
+                return (
+                    f"https://cdn.test/{pickcode}?t={int(time.time()) + 900}",
+                    {"User-Agent": user_agent},
+                )
+
+        module.MPStorageAdapter = lambda storage_id: FakeAdapter()
+        request = SimpleNamespace(headers={"user-agent": "Emby/4.8.0.0"})
+        resp = plugin.api_redirect_url(request, pickcode="d0zq7zjb3gnnexlzk")
+        assert resp.status_code == 302
+        assert seen == [("u115", "d0zq7zjb3gnnexlzk", "Emby/4.8.0.0")]
+        # 同一 UA 命中缓存，不重复请求 115 downurl
+        plugin.api_redirect_url(request, pickcode="d0zq7zjb3gnnexlzk")
+        assert len(seen) == 1
+        # 不同 UA 必须重新按新 UA 签发
+        plugin.api_redirect_url(
+            SimpleNamespace(headers={"user-agent": "Jellyfin/10.9"}),
+            pickcode="d0zq7zjb3gnnexlzk",
+        )
+        assert seen[-1][2] == "Jellyfin/10.9"
+    finally:
+        sys.modules.pop("fastapi.responses", None)
+        sys.modules.pop("fastapi", None)
+
+
+def test_adapter_downurl_uses_client_user_agent_header():
+    module, plugin, _ = make_plugin({"enabled": False})
+    from importlib import import_module
+
+    mp_storage = import_module("p115strm_plugin_under_test.mp_storage")
+    adapter = mp_storage.MPStorageAdapter("u115")
+    calls = []
+
+    class FakePan:
+        def __init__(self, storage_id):
+            calls.append(("init", storage_id))
+            self._request_utils = SimpleNamespace(_headers={"Authorization": "Bearer token", "User-Agent": "W115Storage/2.0"})
+
+        @property
+        def access_token(self):
+            return "token"
+
+        def _request_api(self, method, endpoint, result_key, **kwargs):
+            calls.append((method, endpoint, result_key, kwargs))
+            return {"pc": {"url": {"url": "https://cdn.test/video?t=1798351982"}}}
+
+    u115_mod = types.ModuleType("app.modules.filemanager.storages.u115")
+    u115_mod.U115Pan = FakePan
+    app_mod = sys.modules["app"]
+    fm_mod = sys.modules.get("app.modules.filemanager")
+    if fm_mod is None:
+        fm_mod = types.ModuleType("app.modules.filemanager")
+        fm_mod.__path__ = []
+        sys.modules["app.modules.filemanager"] = fm_mod
+        app_mod.modules = SimpleNamespace(filemanager=fm_mod) if not hasattr(app_mod, "modules") else app_mod.modules
+    storages_mod = sys.modules.get("app.modules.filemanager.storages")
+    if storages_mod is None:
+        storages_mod = types.ModuleType("app.modules.filemanager.storages")
+        storages_mod.__path__ = []
+        sys.modules["app.modules.filemanager.storages"] = storages_mod
+        fm_mod.storages = storages_mod
+    sys.modules["app.modules.filemanager.storages.u115"] = u115_mod
+    storages_mod.u115 = u115_mod
+    try:
+        result = adapter.get_stream_url_by_pickcode("u115", "pc", user_agent="Emby/4.8")
+        assert result == ("https://cdn.test/video?t=1798351982", {"User-Agent": "Emby/4.8"})
+        assert calls[-1][0] == "POST" and calls[-1][1] == "/open/ufile/downurl"
+        assert calls[-1][3]["headers"] == {"Authorization": "Bearer token", "User-Agent": "Emby/4.8"}
+        assert calls[-1][3]["data"] == {"pick_code": "pc"}
+    finally:
+        sys.modules.pop("app.modules.filemanager.storages.u115", None)

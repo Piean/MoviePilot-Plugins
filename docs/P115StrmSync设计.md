@@ -198,3 +198,14 @@
 
 - 总览页“同步实例”与“最近运行”两张卡片加 `mx-n3`，抵消外层 VRow 的负边距差，使左右边缘与顶部两张状态卡对齐，宽度一致。
 - 配置页实例行：启用复选框从方向字段后移到删除图标后；第一行网格调整为实例名称 md3 / 方向 md5 / 上移·下移·删除·启用 md4。
+
+
+## v3.2.9
+
+- 实测发现：旧版 `/redirect_url` 用 MP 内置 `U115Pan.get_stream_url`（固定 UA `W115Storage/2.0`）拿直链，但 302 未把 UA 传给播放器。用 curl 请求用户生成的实际 STRM URL：
+  - 302 正常，返回 `https://cdnfhnfile.115cdn.net/...?t=...&k=...`；
+  - 不带绑定 UA 访问 CDN：`403 {"status":403,"message":"invalid signature"}`；
+  - 带 `User-Agent: W115Storage/2.0` 访问同一 CDN：`206 Partial Content`，返回真实 MKV 数据（`matroska` 文件头）。
+- 结论：115 OpenAPI `/open/ufile/downurl` 返回的 CDN 签名与请求时的 User-Agent 绑定。旧插件 `P115StrmHelper` 也是按 `request.headers["User-Agent"]` 请求 downurl，并按 `(pickcode, UA)` 缓存。
+- 修复：`MPStorageAdapter.get_stream_url_by_pickcode(storage_id, pickcode, user_agent)` 在传入客户端 UA 时，通过内置 `U115Pan` 调 `/open/ufile/downurl`，复制会话头保留 OAuth `Authorization` 并只替换 `User-Agent`；`api_redirect_url` 注入 FastAPI `Request`，按 `(storage_id, pickcode, UA)` 做内存缓存（TTL 由直链 `t` 参数减 5 分钟，60~900 秒），减少 downurl 1 QPS 限制与风控风险。
+- 兼容性：STRM 内容不变，旧 STRM 文件在升级后即可正常播放，无需重新同步。

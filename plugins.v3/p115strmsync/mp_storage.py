@@ -159,8 +159,40 @@ class MPStorageAdapter:
         result = chain.download_file(item, temp_dir)
         return Path(result) if result else None
 
-    def get_stream_url_by_pickcode(self, storage_id: str, pickcode: str) -> Optional[tuple[str, dict[str, str]]]:
-        """借用宿主内置 u115 的流地址解析；不保存或解析 Cookie。"""
+    def get_stream_url_by_pickcode(
+        self,
+        storage_id: str,
+        pickcode: str,
+        user_agent: str = "",
+    ) -> Optional[tuple[str, dict[str, str]]]:
+        """通过内置 u115 OpenAPI 获取直链。
+
+        115 /open/ufile/downurl 返回的 CDN 签名与请求时的 User-Agent 绑定。
+        传入客户端 UA 时，用同一 UA 请求 downurl，保证播放器 302 后访问 CDN 不报
+        invalid signature；不传 UA 时沿用宿主默认 UA。全程不保存/解析 Cookie。
+        """
+        if user_agent:
+            try:
+                from app.modules.filemanager.storages.u115 import U115Pan
+
+                pan = U115Pan(storage_id) if storage_id else U115Pan()
+                # 确保 OAuth Authorization 已写入会话头；再复制会话头并只替换 UA，
+                # 避免 RequestUtils.request 的 headers 覆盖掉 Authorization。
+                if not pan.access_token:
+                    return None
+                headers = dict(getattr(getattr(pan, "_request_utils", None), "_headers", None) or {})
+                headers["User-Agent"] = user_agent
+                download_info = pan._request_api(
+                    "POST", "/open/ufile/downurl", "data",
+                    data={"pick_code": pickcode},
+                    headers=headers,
+                )
+                if isinstance(download_info, dict) and download_info:
+                    url = list(download_info.values())[0].get("url", {}).get("url")
+                    if url:
+                        return str(url), {"User-Agent": user_agent}
+            except Exception:
+                return None
         chain = self._chain()
         # u115 get_stream_url 只依赖 pickcode；path 必须非空。
         item = self._file_item(storage_id, f"/{pickcode}", "file", pickcode)

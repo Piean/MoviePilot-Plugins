@@ -39,6 +39,11 @@ try:
 except ImportError:
     EventType = None
 
+try:
+    from fastapi import Request
+except ImportError:  # 测试/无宿主环境
+    Request = Any
+
 from .config import (
     DIRECTION_CLOUD_TO_LOCAL,
     DIRECTION_LOCAL_TO_CLOUD,
@@ -88,7 +93,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "3.2.8"
+    plugin_version = "3.2.9"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -105,6 +110,8 @@ class P115StrmSync(_PluginBase):
         self._watch_threads: list[threading.Thread] = []
         self._account_cache: Optional[dict[str, Any]] = None
         self._account_cache_at: float = 0.0
+        self._downurl_cache: dict[tuple[str, str, str], tuple[str, float]] = {}
+        self._downurl_lock = threading.Lock()
 
     # ------------------------------------------------------------------ lifecycle
     def init_plugin(self, config: Optional[dict[str, Any]] = None) -> None:
@@ -112,6 +119,8 @@ class P115StrmSync(_PluginBase):
         self._config = PluginConfig.from_dict(config or {})
         self._account_cache = None
         self._account_cache_at = 0.0
+        with self._downurl_lock:
+            self._downurl_cache.clear()
         self._stop_event = threading.Event()
         self._state_store = SyncStateStore(self, logger=logger)
         self._state_store.prepare(self._config.instances)
@@ -611,25 +620,58 @@ class P115StrmSync(_PluginBase):
             logger.warning(f"P115StrmSync 读取 115 子目录失败：{exc}")
             return {"success": False, "message": f"读取 115 目录失败：{exc}"}
 
-    def api_redirect_url(self, pickcode: str = "", file_name: str = ""):
+    @staticmethod
+    def _downurl_ttl(url: str) -> float:
+        """按 115 直链自带过期时间 t 计算缓存有效期（提前 5 分钟过期）。"""
+        try:
+            from urllib.parse import parse_qsl, urlsplit
+
+            for key, value in parse_qsl(urlsplit(url).query):
+                if key == "t":
+                    expire = int(value)
+                    return max(60.0, min(900.0, float(expire - int(time.time()) - 300)))
+        except Exception:
+            pass
+        return 300.0
+
+    def api_redirect_url(self, request: Request, pickcode: str = "", file_name: str = ""):
         from fastapi.responses import Response, RedirectResponse
 
         pickcode = str(pickcode or "").strip()
         if not pickcode or len(pickcode) > 128 or not pickcode.isalnum():
             return Response(status_code=400, content="无效的 pickcode")
+        # 115 OpenAPI 的 CDN 签名绑定 downurl 请求时的 User-Agent。
+        # 按客户端 UA 签发直链，302 后播放器用同一 UA 访问 CDN 才不会 403 invalid signature。
+        user_agent = str(getattr(getattr(request, "headers", None), "get", lambda _k, _d="": "")("user-agent", "") or "")
+        user_agent = user_agent[:512]
         try:
             adapter = MPStorageAdapter(self._config.storage_id)
             storage_id = adapter.resolve_storage_id()
-            result = adapter.get_stream_url_by_pickcode(storage_id, pickcode)
         except Exception as exc:  # noqa: BLE001
-            logger.warning(f"P115StrmSync 302 获取直链失败：{exc}")
+            logger.warning(f"P115StrmSync 302 解析存储失败：{exc}")
             return Response(status_code=502, content="获取 115 播放地址失败")
-        if not result:
-            return Response(status_code=502, content="获取 115 播放地址失败")
-        url, headers = result
+        cache_key = (storage_id, pickcode, user_agent)
+        now = time.time()
+        with self._downurl_lock:
+            cached = self._downurl_cache.get(cache_key)
+            if cached and cached[1] > now:
+                url = cached[0]
+            else:
+                if len(self._downurl_cache) > 2048:
+                    self._downurl_cache.clear()
+                url = ""
         if not url:
-            return Response(status_code=502, content="获取 115 播放地址失败")
-        response = RedirectResponse(url=str(url), status_code=302)
+            try:
+                result = adapter.get_stream_url_by_pickcode(storage_id, pickcode, user_agent=user_agent)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"P115StrmSync 302 获取直链失败：{exc}")
+                return Response(status_code=502, content="获取 115 播放地址失败")
+            if not result or not result[0]:
+                return Response(status_code=502, content="获取 115 播放地址失败")
+            url = str(result[0])
+            with self._downurl_lock:
+                self._downurl_cache[cache_key] = (url, now + self._downurl_ttl(url))
+        response = RedirectResponse(url=url, status_code=302)
         if file_name:
             try:
                 safe_name = str(file_name).replace('"', "")

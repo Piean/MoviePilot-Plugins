@@ -1,9 +1,10 @@
 # 115 STRM同步助手（P115StrmSync）
 
-MoviePilot V3 插件，作者 Piean，版本 3.2.8。
+MoviePilot V3 插件，作者 Piean，版本 3.2.9。
 
 ## 更新
 
+- v3.2.9：修复 115 OpenAPI STRM 302 播放 403（invalid signature）：按播放器 User-Agent 请求 `/open/ufile/downurl` 签发绑定同一 UA 的 CDN 直链，并按 (存储, pickcode, UA) 缓存；旧 STRM 文件无需重新生成。
 - v3.2.8：总览两个下方卡片与顶部两卡等宽；配置页实例启用复选框移到删除图标后，第一行改为名称/方向/操作图标。
 - v3.2.7：查看数据弹窗通过宿主 `layout` 事件设为 65rem（1040px），外层弹窗跟随收窄；来源列缩窄、目标列加宽；实例启用改为与排序/删除一致的图标复选框。
 - v3.2.6：自定义文件名模板功能完全移除；基础设置行与 URL 编码/自动刮削行增加间距；实例启用改为胶囊按钮；查看数据页进一步收窄至 1040px，状态卡两行保持不换行。
@@ -104,4 +105,4 @@ MoviePilot V3 插件，作者 Piean，版本 3.2.8。
 - `POST /run`：`{instance_id?}` 后台立即同步。
 - `POST /directory_diff`：`{instance_id}` 返回 `source_only` / `target_only`。
 - `POST /clear_snapshot`：`{instance_id}` 清除快照并重置旧游标，下次同步完整扫描重建基线；旧 `/reset_cursor` 保留为同一行为的兼容入口。
-- `GET /redirect_url?pickcode=...`：302 跳转到 MP 内置 u115 提供的播放直链（匿名）。
+- `GET /redirect_url?pickcode=...`：匿名 302 跳转到 115 OpenAPI 直链；按客户端 User-Agent 请求 `/open/ufile/downurl` 使 CDN 签名与播放器一致，并按 (存储, pickcode, UA) 缓存减少 115 请求。
