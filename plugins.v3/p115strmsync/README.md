@@ -1,9 +1,10 @@
 # 115 STRM同步助手（P115StrmSync）
 
-MoviePilot V3 插件，作者 Piean，版本 3.2.10。
+MoviePilot V3 插件，作者 Piean，版本 3.2.11。
 
 ## 更新
 
+- v3.2.11：修复 MP `TransferComplete` 整理事件报错（`_match_transfer_instance() missing 1 required positional argument: 'dir_path'`）：事件注册装饰器误放在辅助方法上，已移回 `_on_transfer_complete`，MP 整理事件近实时同步恢复。
 - v3.2.10：实例 24H 同步统计单行不换行；运行记录耗时改为按分/秒/毫秒自动省略单位的人性化显示。
 - v3.2.9：修复 115 OpenAPI STRM 302 播放 403（invalid signature）：按播放器 User-Agent 请求 `/open/ufile/downurl` 签发绑定同一 UA 的 CDN 直链，并按 (存储, pickcode, UA) 缓存；旧 STRM 文件无需重新生成。
 - v3.2.8：总览两个下方卡片与顶部两卡等宽；配置页实例启用复选框移到删除图标后，第一行改为名称/方向/操作图标。

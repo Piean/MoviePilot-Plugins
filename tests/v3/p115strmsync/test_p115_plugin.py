@@ -123,7 +123,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "3.2.10"
+    assert cls.plugin_version == package["version"] == "3.2.11"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -167,7 +167,7 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "3.2.10"
+    assert module.P115StrmSync.plugin_version == "3.2.11"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/clear_snapshot", "/reset_cursor", "/redirect_url"} <= paths
@@ -229,6 +229,38 @@ def test_event_handler_matches_global_listen_longest_source():
     plugin._config.mp_transfer_listen = True
     plugin._on_transfer_complete(SimpleNamespace(event_data={"transferinfo": {"success": False}}))
     assert not spawned
+
+
+def test_transfer_complete_register_binds_single_event_argument_handler():
+    em = install_stubs()
+    module = load_plugin("p115strm_plugin_event_registration_test")
+    plugin = module.P115StrmSync()
+    plugin.init_plugin({
+        "enabled": True,
+        "storage_id": "",
+        "mp_transfer_listen": True,
+        "instances": [{
+            "id": "deep", "name": "Show", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media/Show", "target_path": "/tmp/deep",
+        }],
+    })
+    handlers = [fn for events, fn in em.registered if EventType.TransferComplete in events]
+    assert [fn.__name__ for fn in handlers] == ["_on_transfer_complete"]
+    assert handlers[0].__code__.co_argcount == 2  # self + event，不能把辅助方法注册成事件入口
+
+    spawned = []
+    plugin._spawn_run = lambda instance_id, **kwargs: spawned.append((instance_id, kwargs))
+    event = SimpleNamespace(event_data={
+        "transferinfo": {
+            "success": True,
+            "target_item": {"storage": "u115", "path": "/115/Media/Show/EP01.mkv", "name": "EP01.mkv", "type": "file"},
+            "target_diritem": {"storage": "u115", "path": "/115/Media/Show", "type": "dir"},
+            "file_list_new": ["/115/Media/Show/EP01.mkv"],
+        }
+    })
+    handlers[0](plugin, event)
+    assert spawned and spawned[0][0] == "deep"
+    assert spawned[0][1]["trigger"] == "mp_event"
 
 
 def test_base_url_auto_appends_redirect_route():

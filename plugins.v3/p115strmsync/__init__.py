@@ -93,7 +93,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "3.2.10"
+    plugin_version = "3.2.11"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -291,7 +291,6 @@ class P115StrmSync(_PluginBase):
             logger.error(f"P115StrmSync 本地监听线程异常 {source_path}：{exc}")
 
     # ------------------------------------------------------------------ transfer events
-    @_event_register([EventType.TransferComplete] if EventType is not None else [])
     def _match_transfer_instance(self, paths: list[str], dir_path: str) -> tuple[Optional[SyncInstance], list[str]]:
         """按整理目录匹配源目录包含它的启用实例；多个匹配时取来源路径最长（最具体）的。"""
         best: Optional[SyncInstance] = None
@@ -311,6 +310,7 @@ class P115StrmSync(_PluginBase):
                 best_len = len(instance.source_path)
         return best, best_paths
 
+    @_event_register([EventType.TransferComplete] if EventType is not None else [])
     def _on_transfer_complete(self, event: Any) -> None:
         if not self.get_state() or not self._config.mp_transfer_listen:
             return
