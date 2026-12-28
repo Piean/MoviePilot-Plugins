@@ -215,3 +215,10 @@
 
 - 实例信息行统计列从 md4 扩到 md5（目标列 md4→md3），统计容器强制 `flex-nowrap` + `white-space: nowrap`，避免 5 项统计在 1040px 弹窗内换行。
 - `formatDuration(ms)` 人性化耗时：不足 1 秒显示 `x 毫秒`；不足 1 分钟显示 `x 秒 [x 毫秒]`；更长时间显示 `x 分 [x 秒] [x 毫秒]`，值为 0 的组成部分省略。
+
+
+## v3.2.12
+
+- 现象：升级到 3.2.11 后仍报 `_match_transfer_instance() missing 1 required positional argument: 'dir_path'`。
+- MP EventManager 按 `模块名.P115StrmSync.方法名` 保存广播订阅，插件热重载不会自动移除旧键；旧 `_match_transfer_instance` 订阅仍存在，重载后 resolver 按方法名取到新实例上的同名辅助方法并只传 event。
+- init_plugin 调用 `eventmanager.remove_event_listener(EventType.TransferComplete, P115StrmSync._match_transfer_instance)` 主动清理旧订阅；`_match_transfer_instance(paths=None, dir_path="")` 对旧单参数事件调用返回空匹配而不抛异常。新增回归测试模拟旧订阅残留。

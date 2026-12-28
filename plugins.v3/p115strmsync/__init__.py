@@ -93,7 +93,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "3.2.11"
+    plugin_version = "3.2.12"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -114,8 +114,26 @@ class P115StrmSync(_PluginBase):
         self._downurl_lock = threading.Lock()
 
     # ------------------------------------------------------------------ lifecycle
+    @staticmethod
+    def _remove_stale_transfer_handler() -> None:
+        """清理旧版本误注册到 _match_transfer_instance 的 TransferComplete 订阅。
+
+        MP EventManager 按“模块名 + 类名.方法名”保存订阅，插件热更新不会自动移除旧键；
+        旧订阅在重载后仍会解析到新实例的同名辅助方法，导致缺少 dir_path 的报错。
+        """
+        if eventmanager is None or EventType is None:
+            return
+        remover = getattr(eventmanager, "remove_event_listener", None)
+        if not callable(remover):
+            return
+        try:
+            remover(EventType.TransferComplete, P115StrmSync._match_transfer_instance)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(f"P115StrmSync 清理旧 TransferComplete 订阅失败：{exc}")
+
     def init_plugin(self, config: Optional[dict[str, Any]] = None) -> None:
         self.stop_service()
+        self._remove_stale_transfer_handler()
         self._config = PluginConfig.from_dict(config or {})
         self._account_cache = None
         self._account_cache_at = 0.0
@@ -291,7 +309,9 @@ class P115StrmSync(_PluginBase):
             logger.error(f"P115StrmSync 本地监听线程异常 {source_path}：{exc}")
 
     # ------------------------------------------------------------------ transfer events
-    def _match_transfer_instance(self, paths: list[str], dir_path: str) -> tuple[Optional[SyncInstance], list[str]]:
+    def _match_transfer_instance(
+        self, paths: Optional[list[str]] = None, dir_path: str = ""
+    ) -> tuple[Optional[SyncInstance], list[str]]:
         """按整理目录匹配源目录包含它的启用实例；多个匹配时取来源路径最长（最具体）的。"""
         best: Optional[SyncInstance] = None
         best_paths: list[str] = []

@@ -28,6 +28,14 @@ class EventManager:
     def __init__(self):
         self.registered = []
         self.sent = []
+        self.removed = []
+
+    def remove_event_listener(self, event_type, handler):
+        self.removed.append((event_type, handler))
+        self.registered = [
+            (events, fn) for events, fn in self.registered
+            if not (event_type in events and fn.__name__ == handler.__name__)
+        ]
 
     def register(self, events):
         def deco(fn):
@@ -123,7 +131,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "3.2.11"
+    assert cls.plugin_version == package["version"] == "3.2.12"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -167,7 +175,7 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "3.2.11"
+    assert module.P115StrmSync.plugin_version == "3.2.12"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/clear_snapshot", "/reset_cursor", "/redirect_url"} <= paths
@@ -672,3 +680,17 @@ def test_adapter_downurl_uses_client_user_agent_header():
         assert calls[-1][3]["data"] == {"pick_code": "pc"}
     finally:
         sys.modules.pop("app.modules.filemanager.storages.u115", None)
+
+
+def test_init_removes_stale_match_transfer_subscription():
+    em = install_stubs()
+    module = load_plugin("p115strm_plugin_stale_subscription_test")
+    # 模拟旧版本把事件订阅留在辅助方法上的 Registry 残留
+    em.registered.append(([EventType.TransferComplete], module.P115StrmSync._match_transfer_instance))
+    plugin = module.P115StrmSync()
+    plugin.init_plugin({"enabled": False})
+    transfer_handlers = [fn for events, fn in em.registered if EventType.TransferComplete in events]
+    assert [fn.__name__ for fn in transfer_handlers] == ["_on_transfer_complete"]
+    assert any(event is EventType.TransferComplete and fn.__name__ == "_match_transfer_instance" for event, fn in em.removed)
+    # 旧订阅即使仍在窗口内被调用也不能再抛缺少 dir_path 的异常
+    assert plugin._match_transfer_instance(SimpleNamespace(event_data={})) == (None, [])
