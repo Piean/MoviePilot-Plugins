@@ -88,6 +88,28 @@ def _is_manual_call() -> bool:
     return False
 
 
+# MP 文件管理“识别”按钮入口（只识别文件，不含标题识别、手动整理、预览名称）
+_MANUAL_RECOGNIZE_MODULES = {"app.api.endpoints.media"}
+_MANUAL_RECOGNIZE_FUNC_NAMES = {"recognize_file", "recognize_file2"}
+
+
+def _is_manual_recognize_call() -> bool:
+    """沿当前调用栈判断是否由 MP 文件管理的手动“识别”API 发起。"""
+    frame = sys._getframe(1)
+    try:
+        while frame is not None:
+            module = str(frame.f_globals.get("__name__") or "")
+            if (
+                module in _MANUAL_RECOGNIZE_MODULES
+                and frame.f_code.co_name in _MANUAL_RECOGNIZE_FUNC_NAMES
+            ):
+                return True
+            frame = frame.f_back
+    finally:
+        del frame
+    return False
+
+
 def _meta_path(meta: Any) -> str:
     """取 meta 中可用的文件路径线索。"""
     for name in ("org_string", "path", "filepath", "file_path", "original_name"):
@@ -172,7 +194,7 @@ class AgentRecognize(_PluginBase):
     plugin_name = "AI智能识别"
     plugin_desc = "用多个 AI 模型识别电影与剧集，按顺序自动切换并交给 MoviePilot 处理。"
     plugin_icon = "AgentRecognize.png"
-    plugin_version = "3.1.1"
+    plugin_version = "3.1.2"
     plugin_author = "Piean"
     plugin_config_prefix = "agentrecognize_"
     plugin_order = 10
@@ -226,6 +248,7 @@ class AgentRecognize(_PluginBase):
         media_id: Any,
         *,
         manual: bool,
+        manual_recognize: bool = False,
     ) -> Optional[str]:
         """判断本插件是否应接管；返回规范化目标来源或 None。"""
         if is_bypassed():
@@ -234,6 +257,9 @@ class AgentRecognize(_PluginBase):
             return None
         if self._config.trigger_scope == "manual" and not manual:
             # 默认只接管用户手动识别/手动整理，订阅自动化与后台监控不调用模型。
+            return None
+        if self._config.trigger_scope == "manual_recognize" and not manual_recognize:
+            # 只允许 MP 文件管理“识别”按钮的 API 调用；其他手动/自动化入口全部不接管。
             return None
         if not _path_in_scope(meta, self._config.scope_paths):
             return None
@@ -260,7 +286,8 @@ class AgentRecognize(_PluginBase):
     ) -> Optional[MediaInfo]:
         """同步模块入口；内部统一运行异步核心。"""
         manual = _is_manual_call()
-        if self._precheck(meta, mtype, media_source, media_id, manual=manual) is None:
+        manual_recognize = _is_manual_recognize_call()
+        if self._precheck(meta, mtype, media_source, media_id, manual=manual, manual_recognize=manual_recognize) is None:
             return None
         try:
             return run_coroutine_sync(
@@ -272,6 +299,7 @@ class AgentRecognize(_PluginBase):
                     episode_group=episode_group,
                     cache=cache,
                     manual=manual,
+                    manual_recognize=manual_recognize,
                 )
             )
         except asyncio.CancelledError:
@@ -292,7 +320,8 @@ class AgentRecognize(_PluginBase):
     ) -> Optional[MediaInfo]:
         """异步模块入口。"""
         manual = _is_manual_call()
-        if self._precheck(meta, mtype, media_source, media_id, manual=manual) is None:
+        manual_recognize = _is_manual_recognize_call()
+        if self._precheck(meta, mtype, media_source, media_id, manual=manual, manual_recognize=manual_recognize) is None:
             return None
         try:
             return await self._recognize_async(
@@ -303,6 +332,7 @@ class AgentRecognize(_PluginBase):
                 episode_group=episode_group,
                 cache=cache,
                 manual=manual,
+                manual_recognize=manual_recognize,
             )
         except asyncio.CancelledError:
             raise
@@ -320,11 +350,12 @@ class AgentRecognize(_PluginBase):
         episode_group: Optional[str],
         cache: bool,
         manual: bool = True,
+        manual_recognize: bool = False,
     ) -> Optional[MediaInfo]:
         target = normalize_source(media_source)
         if target not in _VALID_TARGETS or self._engine is None:
             return None
-        if self._precheck(meta, mtype, media_source, media_id, manual=manual) is None:
+        if self._precheck(meta, mtype, media_source, media_id, manual=manual, manual_recognize=manual_recognize) is None:
             return None
 
         # MP 先跑模式：先用旁路探测一次 MP 原生模块链。

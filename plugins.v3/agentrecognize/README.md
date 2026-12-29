@@ -1,6 +1,6 @@
 # AI智能识别（AgentRecognize）
 
-MoviePilot V3 插件，声明最低宿主版本 `>=3.0.0`。
+MoviePilot V3 插件，声明最低宿主版本 `>=3.0.0`。当前版本 3.1.2。
 
 ## 工作方式
 
@@ -24,7 +24,10 @@ MoviePilot V3 插件，声明最低宿主版本 `>=3.0.0`。
   - `mp_fallback`：先探测 MP 原生模块，失败后才走模型层
   - `mp_title_mismatch`（MP识别不符合时优化）：先由 MP 原生识别；仅当 MP 返回的主标题语言与插件 `language` 不符时，才触发 AI 双源识别并用精确 ID 再次调用 MP；AI 未成功时保留 MP 原生结果
 - `language`：`zh` 简体中文 / `en` 英文
-- `trigger_scope`：`manual`（默认）仅接管用户手动识别 / 手动整理；`all` 对所有影视识别生效（含订阅自动化）
+- `trigger_scope`：
+  - `manual`（默认）：接管用户手动识别 / 手动整理的手动入口；
+  - `manual_recognize`：只接管 MP 文件管理手动「识别」按钮触发的文件识别（`app.api.endpoints.media.recognize_file` / `recognize_file2`）；手动整理、标题识别、订阅和后台自动化都不触发。复用 MP 原有识别按钮，不新增独立菜单；
+  - `all`：对所有影视识别生效（含订阅自动化）。
 - `scope_paths`：媒体库 / 存储目录白名单（每行一个）；留空不限制路径，填写后只处理位于这些目录下的文件
 - `retry_count`：全局唯一重试次数，0–5，默认 `0`；每个已启用模型最多尝试 `1 + retry_count` 次
 - `models`：有序模型数组；每项包含 `name`、`enabled`、`base_url`、`api_key`、`model`
@@ -76,3 +79,14 @@ python tests/run_local.py
 ```
 
 需要 Python 3.12+；宿主实际运行要求与 MoviePilot v3 一致（当前 v3 要求 Python >=3.14）。
+
+
+## v3.1.2 trigger_scope=manual_recognize
+
+MP 的文件管理弹出菜单目前是宿主前端写死的（文件列表代码直接硬编码了识别/刮削/重命名/整理/删除），没有插件扩展点，因此不能由插件单独新增一个“AI识别”菜单项。本版本复用 MP 文件管理原有的「识别」按钮：
+
+- 触发范围选择「手动识别（仅 MP 文件管理「识别」按钮）」；
+- 点击 MP 文件管理的「识别」时，调用栈为 `app.api.endpoints.media.recognize_file`（或 API_TOKEN 入口 `recognize_file2`）；只有这个调用栈会被放行进入 AI 识别流程；
+- AI 识别成功后，仍按现有逻辑调用 MP 精确识别（`cache=True`），由 MP 形成/更新识别缓存，之后 MP 原生识别再识别同一文件也能命中；
+- 订阅、下载监控、手动整理、手动的标题识别/识别测试等其他入口不触发 AI 识别；
+- 选择 `all` 时行为与之前相同；选择 `manual` 时仍是原来的全部手动入口。

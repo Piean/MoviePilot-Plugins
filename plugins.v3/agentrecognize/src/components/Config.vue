@@ -19,7 +19,8 @@ const languageOptions = [
   { title: 'English', value: 'en' },
 ]
 const triggerOptions = [
-  { title: '仅手动识别 / 手动整理', value: 'manual' },
+  { title: '手动识别 / 手动整理（全部手动入口）', value: 'manual' },
+  { title: '手动识别（仅 MP 文件管理「识别」按钮）', value: 'manual_recognize' },
   { title: '全部识别（含订阅自动化）', value: 'all' },
 ]
 const providerOptions = [
@@ -97,7 +98,7 @@ const config = reactive({
     ? props.initialConfig.mode
     : 'mp_fallback',
   language: props.initialConfig?.language === 'en' ? 'en' : 'zh',
-  trigger_scope: props.initialConfig?.trigger_scope === 'all' ? 'all' : 'manual',
+  trigger_scope: ['manual', 'manual_recognize', 'all'].includes(props.initialConfig?.trigger_scope) ? props.initialConfig.trigger_scope : 'manual',
   scope_paths: scopePathsText(props.initialConfig?.scope_paths),
   retry_count: safeRetry(props.initialConfig?.retry_count),
   models: initialModels(),

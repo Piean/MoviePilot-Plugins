@@ -768,3 +768,57 @@ def test_plugin_300_import_fallback_to_app_plugins():
         sys.modules["app.sdk.plugin"] = original_sdk_plugin
         if original_attr is not None:
             app_sdk.plugin = original_attr
+
+
+def test_manual_recognize_scope_only_allows_mp_recognize_file_stack():
+    module, plugin = _make_plugin({"mode": "ai_first", "trigger_scope": "manual_recognize"})
+    plugin.chain = _FakeChain()
+
+    class _FakeEngine:
+        def __init__(self):
+            self.calls = 0
+
+        async def identify(self, *, meta, mtype, media_source, mp_runner):
+            self.calls += 1
+            primary = module.SourceMediaInfo(
+                media_source="themoviedb", media_id="278", type="movie", title="模型标题",
+            )
+            return module.RecognitionOutcome(
+                success=True, primary=primary,
+                mediainfo=SimpleNamespace(
+                    media_source=_StubMediaSource.TMDB, media_id="278",
+                    type=_StubMediaType.MOVIE, title="模型标题",
+                ),
+            )
+
+    engine = _FakeEngine()
+    plugin._engine = engine
+
+    def _call_under(module_name, function_name):
+        namespace = {
+            "__name__": module_name,
+            "plugin": plugin,
+            "meta": _meta(),
+            "mtype": _StubMediaType.MOVIE,
+            "source": _StubMediaSource.TMDB,
+        }
+        exec(
+            f"async def {function_name}():\n"
+            "    return await plugin.async_recognize_media(meta=meta, mtype=mtype, media_source=source)\n",
+            namespace,
+        )
+        return asyncio.run(namespace[function_name]())
+
+    # 直接后台调用不触发
+    assert asyncio.run(plugin.async_recognize_media(meta=_meta(), mtype=_StubMediaType.MOVIE, media_source=_StubMediaSource.TMDB)) is None
+    assert engine.calls == 0
+    # 手动整理、标题识别同样不触发
+    assert _call_under("app.api.endpoints.transfer", "manual_transfer") is None
+    assert _call_under("app.api.endpoints.media", "recognize") is None
+    assert _call_under("app.api.endpoints.media", "recognize2") is None
+    assert engine.calls == 0
+    # 只有 MP 文件管理“识别”按钮的 API 栈允许进入 AI 识别
+    result = _call_under("app.api.endpoints.media", "recognize_file")
+    assert result is not None and engine.calls == 1
+    result2 = _call_under("app.api.endpoints.media", "recognize_file2")
+    assert result2 is not None and engine.calls == 2
