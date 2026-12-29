@@ -156,6 +156,30 @@ function lastRunOf(item) {
   return item?.last_run || null
 }
 
+function runErrorText(run) {
+  return String(run?.error || run?.failures?.[0]?.error || '')
+}
+
+async function copyError(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const input = document.createElement('textarea')
+      input.value = text
+      input.style.position = 'fixed'
+      input.style.opacity = '0'
+      document.body.appendChild(input)
+      input.select()
+      document.execCommand('copy')
+      document.body.removeChild(input)
+    }
+    toast('错误信息已复制')
+  } catch (err) {
+    toast('复制失败，请手动选择复制', 'error')
+  }
+}
+
 function runSummary(run) {
   if (!run) return '尚未运行'
   if (run.error) return run.error
@@ -455,9 +479,29 @@ async function showDiff(item) {
               <tr v-for="(run, index) in selectedRuns" :key="`${run.started_at}-${index}`">
                 <td class="text-no-wrap">{{ formatTime(run.finished_at) }}</td>
                 <td class="text-no-wrap">{{ triggerLabel(run.trigger) }}</td>
-                <td>
-                  <VChip size="small" :color="run.success ? 'success' : 'error'">{{ run.success ? '成功' : '失败' }}</VChip>
-                  <div v-if="run.error || run.failures?.length" class="text-caption text-error" style="max-width: 320px; white-space: pre-wrap">{{ run.error || run.failures[0]?.error }}</div>
+                <td class="text-no-wrap">
+                  <div class="d-flex align-center ga-2 text-no-wrap">
+                    <VChip size="small" :color="run.success ? 'success' : 'error'">{{ run.success ? '成功' : '失败' }}</VChip>
+                    <VTooltip v-if="runErrorText(run)" location="top" :max-width="560" interactive open-delay="200">
+                      <template #activator="{ props: tooltipProps }">
+                        <span
+                          v-bind="tooltipProps"
+                          class="text-caption text-error text-truncate d-inline-block"
+                          style="max-width: 260px; vertical-align: middle; cursor: help"
+                        >{{ runErrorText(run).replace(/\s+/g, ' ').trim() }}</span>
+                      </template>
+                      <div class="d-flex align-start ga-2">
+                        <pre class="text-caption ma-0 flex-grow-1" style="white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit">{{ runErrorText(run) }}</pre>
+                        <VBtn
+                          icon="mdi-content-copy"
+                          size="x-small"
+                          variant="text"
+                          title="复制错误信息"
+                          @click.stop="copyError(runErrorText(run))"
+                        />
+                      </div>
+                    </VTooltip>
+                  </div>
                 </td>
                 <template v-if="selectedInstance?.direction === 'local_to_cloud'">
                   <td>{{ run.scanned || 0 }}</td>

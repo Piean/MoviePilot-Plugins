@@ -7,6 +7,7 @@ MoviePilot 存储适配层。
 from __future__ import annotations
 
 import posixpath
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -158,6 +159,24 @@ class MPStorageAdapter:
         chain = self._chain()
         result = chain.download_file(item, temp_dir)
         return Path(result) if result else None
+
+    @staticmethod
+    def ensure_u115_token(storage_id: str, retries: int = 2) -> bool:
+        """提前触发 MP 内置 u115 的 OAuth 令牌刷新，缓解偶发刷新失败导致的“请先扫码登录”。"""
+        try:
+            from app.modules.filemanager.storages.u115 import U115Pan
+
+            pan = U115Pan.get_existing_instance(storage_id)
+            if pan is None:
+                pan = U115Pan(storage_id)
+            for attempt in range(retries + 1):
+                if pan.access_token:
+                    return True
+                if attempt < retries:
+                    time.sleep(1.5 * (attempt + 1))
+            return False
+        except Exception:
+            return False
 
     def get_stream_url_by_pickcode(
         self,

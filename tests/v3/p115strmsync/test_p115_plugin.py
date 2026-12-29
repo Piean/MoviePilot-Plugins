@@ -131,7 +131,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "3.2.12"
+    assert cls.plugin_version == package["version"] == "3.2.13"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -175,7 +175,7 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "3.2.12"
+    assert module.P115StrmSync.plugin_version == "3.2.13"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/clear_snapshot", "/reset_cursor", "/redirect_url"} <= paths
@@ -694,3 +694,45 @@ def test_init_removes_stale_match_transfer_subscription():
     assert any(event is EventType.TransferComplete and fn.__name__ == "_match_transfer_instance" for event, fn in em.removed)
     # 旧订阅即使仍在窗口内被调用也不能再抛缺少 dir_path 的异常
     assert plugin._match_transfer_instance(SimpleNamespace(event_data={})) == (None, [])
+
+
+def test_transient_115_login_error_is_retried_once():
+    module, plugin, _ = make_plugin({
+        "enabled": True,
+        "storage_id": "u115",
+        "instances": [{
+            "id": "i1", "name": "测试", "enabled": True, "direction": "cloud_to_local",
+            "source_path": "/115/Media", "target_path": "/tmp/strm",
+        }],
+    })
+
+    class FakeAdapter:
+        def resolve_storage_id(self):
+            return "u115"
+
+        def ensure_u115_token(self, storage_id):
+            return True
+
+    module.MPStorageAdapter = lambda storage_id: FakeAdapter()
+    attempts = []
+
+    class FakeEngine:
+        def run_instance(self, instance, **kwargs):
+            attempts.append(kwargs.get("trigger"))
+            if len(attempts) == 1:
+                return module.SyncRunResult(
+                    instance_id=instance.id, instance_name=instance.name,
+                    direction=instance.direction, trigger=kwargs.get("trigger", "manual"),
+                    success=False, error="115 目录快照失败：/115/Media - 【115】请先扫码登录！",
+                )
+            return module.SyncRunResult(
+                instance_id=instance.id, instance_name=instance.name,
+                direction=instance.direction, trigger=kwargs.get("trigger", "manual"),
+                success=True, scanned=1, media_written=1, cursor_after=2200,
+            )
+
+    plugin._build_engine = lambda adapter, config: FakeEngine()
+    result = plugin._run_instance_by_id("i1", "manual")
+    assert result.success
+    assert len(attempts) == 2
+    assert plugin._state_store.snapshot()["runs"][-1]["success"] is True

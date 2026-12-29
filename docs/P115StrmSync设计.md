@@ -222,3 +222,10 @@
 - 现象：升级到 3.2.11 后仍报 `_match_transfer_instance() missing 1 required positional argument: 'dir_path'`。
 - MP EventManager 按 `模块名.P115StrmSync.方法名` 保存广播订阅，插件热重载不会自动移除旧键；旧 `_match_transfer_instance` 订阅仍存在，重载后 resolver 按方法名取到新实例上的同名辅助方法并只传 event。
 - init_plugin 调用 `eventmanager.remove_event_listener(EventType.TransferComplete, P115StrmSync._match_transfer_instance)` 主动清理旧订阅；`_match_transfer_instance(paths=None, dir_path="")` 对旧单参数事件调用返回空匹配而不抛异常。新增回归测试模拟旧订阅残留。
+
+
+## v3.2.13
+
+- 偶发“【115】请先扫码登录”分析：MP 内置 `U115Pan.access_token` 在 access_token 过期时调用 `https://passportapi.115.com/open/refreshToken`；若本次刷新因网络/115 接口抖动失败，`_check_session()` 抛 `NoCheckInException("【115】请先扫码登录！")`，实际含义是“令牌刷新失败”，并非真的掉登录，下一次刷新成功就恢复正常。
+- 缓解：同步前调用 `MPStorageAdapter.ensure_u115_token(storage_id)` 预热（最多 2 次间隔重试）；若本轮运行仍以该消息失败，等待 3 秒预热后重试一次；302 取直链前同样预热。持续失败仍如实展示错误，不掩盖真实掉登录。
+- 运行记录 UI：失败原因与“失败”标签同一行，单行省略；悬停 VTooltip 以 `<pre>` 保留原始换行/排版展示完整错误，并提供复制图标一键复制。
