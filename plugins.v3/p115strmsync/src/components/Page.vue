@@ -482,16 +482,23 @@ async function showDiff(item) {
                 <td class="text-no-wrap">
                   <div class="d-flex align-center ga-2 text-no-wrap">
                     <VChip size="small" :color="run.success ? 'success' : 'error'">{{ run.success ? '成功' : '失败' }}</VChip>
-                    <VTooltip v-if="runErrorText(run)" location="top" :max-width="560" interactive open-delay="200">
-                      <template #activator="{ props: tooltipProps }">
-                        <span
-                          v-bind="tooltipProps"
-                          class="text-caption text-error text-truncate d-inline-block"
-                          style="max-width: 260px; vertical-align: middle; cursor: help"
-                        >{{ runErrorText(run).replace(/\s+/g, ' ').trim() }}</span>
+                    <VMenu
+                      v-if="runErrorText(run)"
+                      location="top"
+                      :max-width="560"
+                      :close-on-content-click="false"
+                    >
+                      <template #activator="{ props: menuProps }">
+                        <button
+                          v-bind="menuProps"
+                          type="button"
+                          class="text-caption text-error text-truncate"
+                          style="max-width: 260px; min-width: 0; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; vertical-align: middle; cursor: pointer"
+                          title="点击查看完整错误"
+                        >{{ runErrorText(run).replace(/\s+/g, ' ').trim() }}</button>
                       </template>
-                      <div class="d-flex align-start ga-2">
-                        <pre class="text-caption ma-0 flex-grow-1" style="white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit">{{ runErrorText(run) }}</pre>
+                      <div class="pa-3 d-flex align-start ga-2">
+                        <pre class="text-caption ma-0 flex-grow-1" style="max-width: 470px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit">{{ runErrorText(run) }}</pre>
                         <VBtn
                           icon="mdi-content-copy"
                           size="x-small"
@@ -500,7 +507,7 @@ async function showDiff(item) {
                           @click.stop="copyError(runErrorText(run))"
                         />
                       </div>
-                    </VTooltip>
+                    </VMenu>
                   </div>
                 </td>
                 <template v-if="selectedInstance?.direction === 'local_to_cloud'">
