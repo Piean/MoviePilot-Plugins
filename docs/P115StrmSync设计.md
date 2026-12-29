@@ -241,3 +241,13 @@
 
 - 交互式 Tooltip 关闭问题是常见坑：WAI-ARIA Tooltip 只用于只读描述，不应包含链接/按钮；需要交互的内容应使用 Popover/Menu/Dialog。项目宿主为 Vuetify 3.7.3，VTooltip `interactive` 的 hover 桥接在表格内不可靠。
 - 运行记录失败原因改为点击触发 `VMenu`：`close-on-content-click=false`，鼠标可移入菜单，点击外部或 Esc 关闭；菜单内完整错误以 `<pre>` 保留换行排版，复制按钮可一键复制。
+
+
+## v3.2.16
+
+- 交互式错误浮层使用受控 VMenu 实现 hover card：定义 `errorMenuKey` 单例打开状态与 300ms 关闭定时器。
+  - 错误文字 mouseenter/focus 打开菜单；mouseleave/blur 启动 300ms 关闭计时；
+  - 浮层内容 mouseenter 再次 `openErrorMenu` 取消计时；mouseleave 启动计时；
+  - 离开文字/浮层 300ms 后自动关闭；点击外部由 VMenu `update:modelValue(false)` 关闭；Esc 由 VMenu 原生处理；
+  - 复制按钮点击时 `close-on-content-click=false` 保持浮层。
+- 这是 WCAG 1.4.13 hoverable 模式的实现：指针可从触发器移入悬浮内容，并在移出双方后关闭。

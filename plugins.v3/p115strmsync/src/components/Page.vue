@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 const props = defineProps({
   api: { type: Object, default: () => ({}) },
@@ -159,6 +159,44 @@ function lastRunOf(item) {
 function runErrorText(run) {
   return String(run?.error || run?.failures?.[0]?.error || '')
 }
+
+
+const errorMenuKey = ref('')
+let errorCloseTimer = null
+
+function errorKey(run, index) {
+  return `${run?.started_at || ''}-${index}`
+}
+
+function clearErrorCloseTimer() {
+  if (errorCloseTimer) {
+    clearTimeout(errorCloseTimer)
+    errorCloseTimer = null
+  }
+}
+
+function openErrorMenu(key) {
+  clearErrorCloseTimer()
+  errorMenuKey.value = key
+}
+
+function scheduleErrorClose() {
+  clearErrorCloseTimer()
+  errorCloseTimer = setTimeout(() => {
+    errorMenuKey.value = ''
+    errorCloseTimer = null
+  }, 300)
+}
+
+function setErrorMenu(key, value) {
+  if (value) openErrorMenu(key)
+  else if (errorMenuKey.value === key) {
+    clearErrorCloseTimer()
+    errorMenuKey.value = ''
+  }
+}
+
+onBeforeUnmount(clearErrorCloseTimer)
 
 async function copyError(text) {
   try {
@@ -487,6 +525,9 @@ async function showDiff(item) {
                       location="top"
                       :max-width="560"
                       :close-on-content-click="false"
+                      :open-on-click="false"
+                      :model-value="errorMenuKey === errorKey(run, index)"
+                      @update:model-value="value => setErrorMenu(errorKey(run, index), value)"
                     >
                       <template #activator="{ props: menuProps }">
                         <button
@@ -494,10 +535,20 @@ async function showDiff(item) {
                           type="button"
                           class="text-caption text-error text-truncate"
                           style="max-width: 260px; min-width: 0; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; vertical-align: middle; cursor: pointer"
-                          title="点击查看完整错误"
+                          title="悬停查看完整错误"
+                          @mouseenter="openErrorMenu(errorKey(run, index))"
+                          @mouseleave="scheduleErrorClose"
+                          @focus="openErrorMenu(errorKey(run, index))"
+                          @blur="scheduleErrorClose"
                         >{{ runErrorText(run).replace(/\s+/g, ' ').trim() }}</button>
                       </template>
-                      <div class="pa-3 d-flex align-start ga-2">
+                      <div
+                        class="pa-3 d-flex align-start ga-2"
+                        @mouseenter="openErrorMenu(errorKey(run, index))"
+                        @mouseleave="scheduleErrorClose"
+                        @focusin="openErrorMenu(errorKey(run, index))"
+                        @focusout="scheduleErrorClose"
+                      >
                         <pre class="text-caption ma-0 flex-grow-1" style="max-width: 470px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit">{{ runErrorText(run) }}</pre>
                         <VBtn
                           icon="mdi-content-copy"
