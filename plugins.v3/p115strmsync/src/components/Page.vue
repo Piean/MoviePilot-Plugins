@@ -544,13 +544,15 @@ async function showDiff(item) {
                       </template>
                       <div
                         class="pa-3 d-flex align-start ga-2"
+                        style="background-color: rgb(var(--v-theme-surface)); color: rgb(var(--v-theme-on-surface)); border: 1px solid rgba(var(--v-theme-on-surface), 0.16); border-radius: 8px; max-width: min(560px, calc(100vw - 24px)); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); opacity: 1"
                         @mouseenter="openErrorMenu(errorKey(run, index))"
                         @mouseleave="scheduleErrorClose"
                         @focusin="openErrorMenu(errorKey(run, index))"
                         @focusout="scheduleErrorClose"
                       >
-                        <pre class="text-caption ma-0 flex-grow-1" style="max-width: 470px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit">{{ runErrorText(run) }}</pre>
+                        <pre class="text-caption ma-0 flex-grow-1" style="min-width: 0; max-width: min(470px, calc(100vw - 110px)); max-height: min(50vh, 420px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit">{{ runErrorText(run) }}</pre>
                         <VBtn
+                          class="flex-shrink-0"
                           icon="mdi-content-copy"
                           size="x-small"
                           variant="text"

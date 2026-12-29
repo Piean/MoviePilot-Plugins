@@ -251,3 +251,9 @@
   - 离开文字/浮层 300ms 后自动关闭；点击外部由 VMenu `update:modelValue(false)` 关闭；Esc 由 VMenu 原生处理；
   - 复制按钮点击时 `close-on-content-click=false` 保持浮层。
 - 这是 WCAG 1.4.13 hoverable 模式的实现：指针可从触发器移入悬浮内容，并在移出双方后关闭。
+
+
+## v3.2.17
+
+- 错误浮层内容容器使用 `background-color: rgb(var(--v-theme-surface))`、`color: rgb(var(--v-theme-on-surface))`、`opacity:1` 和实体边框/阴影，解决 VMenu 内容 div 无背景导致透明看不清的问题。
+- 尺寸约束：容器 max-width `min(560px, calc(100vw - 24px))`；pre 的 max-width `min(470px, calc(100vw - 110px))`，max-height `min(50vh, 420px)`，overflow:auto；复制按钮 `flex-shrink:0` 保持可见。超长/超高错误只在浮层内部滚动。
