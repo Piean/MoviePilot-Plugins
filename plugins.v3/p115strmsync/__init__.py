@@ -93,7 +93,7 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "3.2.13"
+    plugin_version = "3.2.14"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
@@ -682,9 +682,6 @@ class P115StrmSync(_PluginBase):
                 url = ""
         if not url:
             try:
-                warm_auth = getattr(adapter, "ensure_u115_token", None)
-                if callable(warm_auth):
-                    warm_auth(storage_id)
                 result = adapter.get_stream_url_by_pickcode(storage_id, pickcode, user_agent=user_agent)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"P115StrmSync 302 获取直链失败：{exc}")
@@ -816,22 +813,10 @@ class P115StrmSync(_PluginBase):
                     update_cursor=update_cursor,
                 )
 
-            # MP 内置 u115 的 OAuth access_token 过期时会调用 115 passport 刷新；
-            # 刷新偶发失败会被宿主包装为“请先扫码登录”，但并非真的掉登录。
-            # 预热令牌并在遇到该临时错误时等待后重试一次。
-            warm_auth = getattr(adapter, "ensure_u115_token", None)
-            if callable(warm_auth):
-                warm_auth(storage_id)
+            # 115 令牌刷新偶发失败时交由下一次正常调度重试；不额外预热或立即重跑，
+            # 避免失败时额外消耗 MP 资源与 115 接口额度。
             try:
                 result = _execute()
-                if not result.success and "请先扫码登录" in (result.error or ""):
-                    logger.warning(f"P115StrmSync {instance.name} 115 令牌刷新临时失败，等待 3 秒后重试")
-                    time.sleep(3)
-                    if callable(warm_auth):
-                        warm_auth(storage_id)
-                    retried = _execute()
-                    if retried.success or "请先扫码登录" not in (retried.error or ""):
-                        result = retried
             except Exception as exc:  # noqa: BLE001 - 引擎意外异常也不能推动游标
                 result = self._failed_result(instance, trigger, cursor, str(exc), started)
             if result.success and update_cursor:
