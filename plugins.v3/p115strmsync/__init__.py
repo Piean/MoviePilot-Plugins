@@ -78,6 +78,15 @@ def _now_iso(now: float) -> str:
     return datetime.fromtimestamp(now, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
+def _local_utc_offset_seconds() -> int:
+    """MP 程序所在时区相对 UTC 的秒数偏移，供前端按 MP 时区显示时间。"""
+    try:
+        offset = datetime.now().astimezone().utcoffset()
+        return int(offset.total_seconds()) if offset is not None else 0
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def adaptive_interval_minutes(file_count: int) -> int:
     """与 MP app.monitor.snapshot.SnapshotStore.adjust_interval 相同规则。"""
     if file_count < 100:
@@ -93,15 +102,20 @@ class P115StrmSync(_PluginBase):
     plugin_name = "115 STRM同步助手"
     plugin_desc = "绑定 MP 内置 u115，按更新时间增量同步 115 与本地 STRM；支持多实例、定时、MP整理事件、同目录附件和自动刮削。"
     plugin_icon = "P115StrmSync.png"
-    plugin_version = "3.2.17"
+    plugin_version = "3.2.18"
     plugin_author = "Piean"
     plugin_config_prefix = "p115strmsync_"
     plugin_order = 10
     auth_level = 1
+    # 插件按 115 存储实例 ID 绑定（可选择任一内置 u115 实例）。
+    # 不声明时 MP 的事件投影只会给旧式插件投递“首实例”的文件事件（并把 storage 投影成类型别名），
+    # 其它 115 实例的 TransferComplete 会被宿主静默跳过。
+    supports_storage_instances = True
 
     def __init__(self) -> None:
         super().__init__()
         self._config = PluginConfig()
+        self._run_started_at: Optional[float] = None
         self._state_store: Optional[SyncStateStore] = None
         self._snapshot_store: Optional[SnapshotStore] = None
         self._running = False
@@ -131,9 +145,34 @@ class P115StrmSync(_PluginBase):
         except Exception as exc:  # noqa: BLE001
             logger.debug(f"P115StrmSync 清理旧 TransferComplete 订阅失败：{exc}")
 
+    @staticmethod
+    def _ensure_transfer_subscription() -> None:
+        """幂等确认 TransferComplete 只绑定到当前类的真正事件入口。
+
+        装饰器只在模块导入时执行一次；插件热更新、重载或宿主清理模块缓存后，
+        事件总线上可能残留旧键或旧函数。每次 init_plugin 都重新登记一次，确保
+        事件入口始终是 _on_transfer_complete(self, event)。
+        """
+        if eventmanager is None or EventType is None:
+            return
+        try:
+            remover = getattr(eventmanager, "remove_event_listener", None)
+            if callable(remover):
+                remover(EventType.TransferComplete, P115StrmSync._match_transfer_instance)
+            adder = getattr(eventmanager, "add_event_listener", None)
+            if callable(adder):
+                adder(EventType.TransferComplete, P115StrmSync._on_transfer_complete)
+            enabler = getattr(eventmanager, "enable_event_handler", None)
+            if callable(enabler):
+                enabler(P115StrmSync)
+            logger.info("P115StrmSync 已登记 MP 整理事件监听（TransferComplete）")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"P115StrmSync 登记 MP 整理事件监听失败：{exc}")
+
     def init_plugin(self, config: Optional[dict[str, Any]] = None) -> None:
         self.stop_service()
         self._remove_stale_transfer_handler()
+        self._ensure_transfer_subscription()
         self._config = PluginConfig.from_dict(config or {})
         self._account_cache = None
         self._account_cache_at = 0.0
@@ -223,9 +262,15 @@ class P115StrmSync(_PluginBase):
     def _adaptive_tick(self) -> None:
         if not self.get_state() or self._state_store is None:
             return
-        if self._run_lock.locked():
-            return
         now = time.time()
+        if self._run_lock.locked():
+            started = getattr(self, "_run_started_at", None)
+            if started is not None and now - started > 1800:
+                logger.warning(
+                    f"P115StrmSync 上一次同步已运行 {(now - started) / 60:.0f} 分钟仍未结束，"
+                    "疑似 115 接口调用卡住，请查看 MP 日志"
+                )
+            return
         for instance in list(self._config.enabled_instances()):
             if instance.direction != DIRECTION_CLOUD_TO_LOCAL:
                 continue
@@ -235,7 +280,11 @@ class P115StrmSync(_PluginBase):
                 continue
             if due > now:
                 continue
-            self._run_instance_by_id(instance.id, trigger="scheduled")
+            # 立刻把 next_due 推后 1 分钟做占位，避免后台线程启动前下一分钟的 tick 重复触发；
+            # 真正完成后再由 _update_next_due 按自适应间隔覆盖。
+            self._state_store.set_next_due(instance.id, now + 60)
+            # 在后台线程里跑，不让 APScheduler 的 max_instances=1 槽位被耗时的快照扫描长期占住。
+            self._spawn_run(instance.id, trigger="scheduled")
 
     def _update_next_due(self, instance: SyncInstance, result: SyncRunResult, trigger: str) -> None:
         if self._state_store is None:
@@ -333,17 +382,29 @@ class P115StrmSync(_PluginBase):
     @_event_register([EventType.TransferComplete] if EventType is not None else [])
     def _on_transfer_complete(self, event: Any) -> None:
         if not self.get_state() or not self._config.mp_transfer_listen:
+            logger.debug(
+                f"P115StrmSync 忽略整理事件：state={self.get_state()} "
+                f"mp_transfer_listen={self._config.mp_transfer_listen}"
+            )
             return
         targets = extract_transfer_targets(getattr(event, "event_data", None))
         if not targets.get("success") or not targets.get("paths"):
+            logger.debug(f"P115StrmSync 整理事件没有可用目标：{targets}")
             return
         event_storage = str(targets.get("storage") or "")
         if not self._storage_matches(event_storage):
+            logger.info(
+                f"P115StrmSync 整理事件存储不匹配：事件={event_storage!r} 配置={self._config.storage_id!r}"
+            )
             return
         paths = list(targets.get("paths") or [])
         dir_path = str(targets.get("dir_path") or "")
         instance, matched = self._match_transfer_instance(paths, dir_path)
         if instance is None or not matched:
+            logger.info(
+                f"P115StrmSync 整理事件未匹配来源实例：整理目录={dir_path} "
+                f"源目录={[i.source_path for i in self._config.enabled_instances() if i.direction == DIRECTION_CLOUD_TO_LOCAL]}"
+            )
             return
         logger.info(
             f"P115StrmSync MP整理监听匹配 {instance.name}：整理目录={dir_path}，仅同步事件路径"
@@ -353,18 +414,27 @@ class P115StrmSync(_PluginBase):
     def _storage_matches(self, event_storage: str) -> bool:
         if not event_storage:
             return False
-        configured = self._config.storage_id or ""
+        configured = (self._config.storage_id or "").strip()
         if configured and event_storage == configured:
+            return True
+        try:
+            resolved = MPStorageAdapter(configured).resolve_storage_id()
+        except Exception:
+            resolved = ""
+        if resolved and event_storage == resolved:
             return True
         if not configured and "115" in event_storage:
             return True
         try:
             from app.application.storage import StorageHelper
-            if configured and StorageHelper().is_same_storage(event_storage, configured):
-                return True
+            helper = StorageHelper()
+            for candidate in (configured, resolved):
+                if candidate and helper.is_same_storage(event_storage, candidate):
+                    return True
         except Exception:
             pass
-        return False
+        # 旧版本事件投影会把 storage 折叠成类型别名（如 u115）
+        return "115" in event_storage and (not configured or "115" in configured)
 
     # ------------------------------------------------------------------ API
     def get_api(self) -> list[dict[str, Any]]:
@@ -513,6 +583,8 @@ class P115StrmSync(_PluginBase):
             "instances": instances,
             "runs": runs,
             "stats_24h": self._state_store.recent_stats(24),
+            "timezone_offset_seconds": _local_utc_offset_seconds(),
+            "server_time": _now_iso(time.time()),
             "capabilities": {
                 "checkin": False,
                 "checkin_reason": "当前绑定的是 MP 内置 u115（OAuth 开放接口），它不提供 115 签到接口，因此签到开关不可开启。",
@@ -772,6 +844,7 @@ class P115StrmSync(_PluginBase):
         only_paths: Optional[list[str]] = None,
     ) -> Optional[SyncRunResult]:
         with self._run_lock:
+            self._run_started_at = time.time()
             config = self._config
             instance = next((item for item in config.instances if item.id == instance_id), None)
             if instance is None or not instance.enabled:

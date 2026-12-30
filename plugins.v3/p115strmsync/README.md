@@ -1,9 +1,10 @@
 # 115 STRM同步助手（P115StrmSync）
 
-MoviePilot V3 插件，作者 Piean，版本 3.2.17。
+MoviePilot V3 插件，作者 Piean，版本 3.2.18。
 
 ## 更新
 
+- v3.2.18：时间显示改按 MP 程序时区（后端返回 `timezone_offset_seconds`，不再跟随浏览器时区）；`TransferComplete` 监听在 `init_plugin` 幂等重新登记并声明 `supports_storage_instances=True`（支持多 115 存储实例的事件投影），补充存储/目录不匹配的日志；定时期改为后台线程并先占位 `next_due`，避免耗时的快照扫描长期占住调度槽位（`max_instances=1`）。
 - v3.2.17：错误悬浮窗加不透明 surface 背景；宽高上限（宽 560px/视口宽，高 min(50vh,420px)），超长错误内部滚动，避免浮窗比主窗口还大。
 - v3.2.16：错误悬浮窗支持鼠标从错误文字移入浮层而不消失（离开文字/浮层 300ms 后自动关闭，进入任一方取消计时）；仍可点击外部/Esc 关闭并一键复制。
 - v3.2.15：错误详情从交互式 Tooltip 改为点击错误文字打开的 VMenu；可移入查看完整原文并点复制，点击外部/Esc 关闭，避免鼠标离开触发元素即消失。

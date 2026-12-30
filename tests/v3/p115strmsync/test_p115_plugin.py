@@ -131,7 +131,7 @@ def test_plugin_metadata_matches_package_index():
     module, plugin, _ = make_plugin({"enabled": False})
     cls = module.P115StrmSync
     assert cls.plugin_name == package["name"] == "115 STRM同步助手"
-    assert cls.plugin_version == package["version"] == "3.2.17"
+    assert cls.plugin_version == package["version"] == "3.2.18"
     assert cls.plugin_author == package["author"] == "Piean"
     assert cls.plugin_desc == package["description"]
     assert (ROOT / "icons" / package["icon"]).is_file()
@@ -151,13 +151,15 @@ def test_adaptive_tick_runs_only_due_cloud_instances():
         }],
     })
     calls = []
-    plugin._run_instance_by_id = lambda instance_id, trigger="manual", only_paths=None: calls.append((instance_id, trigger))
+    plugin._spawn_run = lambda instance_id, **kwargs: calls.append((instance_id, kwargs.get("trigger")))
     plugin._state_store.set_next_due("i1", time.time() + 3600)
     plugin._adaptive_tick()
     assert calls == []
     plugin._state_store.set_next_due("i1", time.time() - 1)
     plugin._adaptive_tick()
     assert calls == [("i1", "scheduled")]
+    # 到期的实例被推后 1 分钟占位，避免下一分钟 tick 重复触发同一个实例。
+    assert plugin._state_store.next_due("i1") > time.time() + 30
 
 
 def test_adaptive_interval_follows_mp_thresholds():
@@ -175,7 +177,7 @@ def test_plugin_metadata_and_api_surface():
     module, plugin, _ = make_plugin({"enabled": False})
     assert plugin.get_state() is False
     assert module.P115StrmSync.plugin_name == "115 STRM同步助手"
-    assert module.P115StrmSync.plugin_version == "3.2.17"
+    assert module.P115StrmSync.plugin_version == "3.2.18"
     assert module.P115StrmSync.plugin_config_prefix == "p115strmsync_"
     paths = {item["path"] for item in plugin.get_api()}
     assert {"/overview", "/storages", "/run", "/directory_diff", "/clear_snapshot", "/reset_cursor", "/redirect_url"} <= paths
@@ -694,3 +696,52 @@ def test_init_removes_stale_match_transfer_subscription():
     assert any(event is EventType.TransferComplete and fn.__name__ == "_match_transfer_instance" for event, fn in em.removed)
     # 旧订阅即使仍在窗口内被调用也不能再抛缺少 dir_path 的异常
     assert plugin._match_transfer_instance(SimpleNamespace(event_data={})) == (None, [])
+
+
+def test_overview_reports_server_timezone_for_display():
+    from datetime import datetime as _datetime
+    module, plugin, _ = make_plugin({"enabled": True, "storage_id": "", "instances": []})
+    overview = plugin.api_overview()
+    expected = int(_datetime.now().astimezone().utcoffset().total_seconds())
+    assert overview["timezone_offset_seconds"] == expected
+    assert overview["server_time"]
+
+
+def test_init_registers_transfer_handler_and_declares_storage_instance_support():
+    install_stubs()
+    module = load_plugin("p115strm_plugin_explicit_subscription_test")
+    assert module.P115StrmSync.supports_storage_instances is True
+    plugin = module.P115StrmSync()
+    calls = []
+
+    class FakeEventManager:
+        def remove_event_listener(self, etype, handler):
+            calls.append(("remove", handler.__name__))
+
+        def add_event_listener(self, etype, handler):
+            calls.append(("add", handler.__name__))
+
+        def enable_event_handler(self, target):
+            calls.append(("enable", target.__name__))
+
+    module.eventmanager = FakeEventManager()
+    plugin.init_plugin({"enabled": True, "mp_transfer_listen": True, "storage_id": "", "instances": []})
+    assert ("remove", "_match_transfer_instance") in calls
+    assert ("add", "_on_transfer_complete") in calls
+    assert ("enable", "P115StrmSync") in calls
+
+
+def test_storage_matches_uses_resolved_instance_id():
+    module, plugin, _ = make_plugin({"enabled": True, "storage_id": "", "instances": []})
+
+    class FakeAdapter:
+        def __init__(self, storage_id):
+            self.storage_id = storage_id
+
+        def resolve_storage_id(self):
+            return "u115-primary"
+
+    module.MPStorageAdapter = FakeAdapter
+    assert plugin._storage_matches("u115-primary") is True
+    assert plugin._storage_matches("u115") is True
+    assert plugin._storage_matches("alipan") is False

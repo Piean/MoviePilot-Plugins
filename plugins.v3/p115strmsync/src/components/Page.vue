@@ -55,23 +55,48 @@ function toast(message, color = 'primary') {
   snackbar.show = true
 }
 
+// 时间一律按 MoviePilot 程序所在时区显示（后端返回 timezone_offset_seconds），
+// 不跟随浏览器/系统时区，避免浏览器时区与 MP 不同时出现 8 小时偏差。
+const serverOffsetSeconds = computed(() => {
+  const value = Number(overview.value?.timezone_offset_seconds)
+  return Number.isFinite(value) && overview.value?.timezone_offset_seconds !== undefined
+    ? value
+    : -new Date().getTimezoneOffset() * 60
+})
+
+function pad2(value) {
+  return String(value).padStart(2, '0')
+}
+
+function formatServerEpoch(epochMs) {
+  const shifted = new Date(Number(epochMs) + serverOffsetSeconds.value * 1000)
+  if (Number.isNaN(shifted.getTime())) return ''
+  return `${shifted.getUTCFullYear()}/${pad2(shifted.getUTCMonth() + 1)}/${pad2(shifted.getUTCDate())} ${pad2(shifted.getUTCHours())}:${pad2(shifted.getUTCMinutes())}`
+}
+
+function formatServerEpochWithSeconds(epochMs) {
+  const shifted = new Date(Number(epochMs) + serverOffsetSeconds.value * 1000)
+  if (Number.isNaN(shifted.getTime())) return ''
+  return `${formatServerEpoch(epochMs)}:${pad2(shifted.getUTCSeconds())}`
+}
+
 function formatTime(value) {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? String(value) : formatServerEpochWithSeconds(date.getTime())
 }
 
 function formatTimestamp(seconds) {
   if (!seconds) return '—'
   const date = new Date(Number(seconds) * 1000)
-  return Number.isNaN(date.getTime()) ? String(seconds) : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? String(seconds) : formatServerEpochWithSeconds(date.getTime())
 }
 
 function formatMinuteTimestamp(seconds) {
   if (!seconds) return '—'
   const date = new Date(Number(seconds) * 1000)
   if (Number.isNaN(date.getTime())) return String(seconds)
-  return date.toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+  return formatServerEpoch(date.getTime())
 }
 
 function formatDuration(ms) {
